@@ -6,7 +6,31 @@
     "ReplicatedStorage": {
       "$className": "ReplicatedStorage",
       "$ignoreUnknownInstances": true,
-      "$path": "src/shared"
+      "$path": "src/shared",
+      "Packages": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "Satchel": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true,
+          "SatchelLoader": {
+            "$className": "Script",
+            "$ignoreUnknownInstances": true,
+            "Satchel": {
+              "$className": "ModuleScript",
+              "$ignoreUnknownInstances": true,
+              "Packages": {
+                "$className": "Folder",
+                "$ignoreUnknownInstances": true,
+                "satchel": {
+                  "$path": "src/studio/satchel.luau",
+                  "$ignoreUnknownInstances": true
+                }
+              }
+            }
+          }
+        }
+      }
     },
 
     "ServerScriptService": {

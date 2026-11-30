@@ -4,6 +4,7 @@
 	optional title line (gradient text, Configs.Titles) over "@username", GothamBold with a
 	black outline. Roblox's own name / health display is turned off.
 
+		Owner     Configs.Admin.IsAdmin(player) and Data.showOwnerTitle
 		Donator   Data.robuxDonated > 0
 		OG        a redeemed code (Configs.Codes) with Title = "OG"
 
@@ -22,6 +23,7 @@ local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local Configs = ReplicatedStorage:WaitForChild("Configs")
 local Titles = require(Configs:WaitForChild("Titles"))
 local Codes = require(Configs:WaitForChild("Codes"))
+local Admin = require(Configs:WaitForChild("Admin"))
 
 local GUI_NAME = "OverheadGui"
 local FONT = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold)
@@ -53,7 +55,8 @@ function Local.Build(player: Player): BillboardGui
 	gui.StudsOffset = Vector3.new(0, 2.6, 0)
 	gui.MaxDistance = 60
 	gui.LightInfluence = 0
-	gui.AlwaysOnTop = false
+	-- AlwaysOnTop so it draws over plot pet labels (which are not AlwaysOnTop).
+	gui.AlwaysOnTop = true
 	gui.ResetOnSpawn = false
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
@@ -104,6 +107,8 @@ function Shared.TitleFor(player: Player): string?
 			end
 		end
 	end
+	-- Owner is reserved for the configured account, regardless of any earned titles.
+	earned.Owner = Admin.IsAdmin(player) and data.showOwnerTitle() ~= false
 	for _, id in Titles.Priority do
 		if earned[id] and Titles.Titles[id] then
 			return id
@@ -185,6 +190,11 @@ function Local.OnPlayer(player: Player)
 		data.redeemedCodes.Changed(function()
 			Local.Paint(player)
 		end)
+		if Admin.IsAdmin(player) then
+			data.showOwnerTitle.Changed(function()
+				Local.Paint(player)
+			end)
+		end
 		Local.Paint(player)
 	end)
 end

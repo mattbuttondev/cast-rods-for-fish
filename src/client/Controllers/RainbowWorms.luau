@@ -2,13 +2,11 @@
 	RainbowWorms (client)
 	MainGui.TopRightFrame.RainbowWormPurchase (Configs.RainbowWorms, Services/RainbowWorms):
 
-		PurchaseButton     owns enough worms -> Remotes.UseRainbowWorm (uses one)
-		                   otherwise         -> prompts Config.ProductId (the receipt grants a worm
-		                                        and uses it at once); "coming soon" until it's set
+		PurchaseButton     owns enough worms -> Remotes.UseRainbowWorm (prepares one)
+		                   otherwise         -> prompts Config.ProductId to buy a worm
 		Price.UsePrice     shown when they own enough: Count = Config.UseCost
 		Price.RobuxPrice   shown otherwise: the product's Robux price
-		LuckClaimed        replaces the button (and price) while a used worm waits for the next
-		                   throw (Data.rainbowWormActive); pops in when it's claimed
+		LuckClaimed        replaces the button and price while a worm is ready for this cast
 		DetailsButton      opens MainGui.MainFrame.SuperLuckyCastDetailsFrame (closed by its header X or
 	                   the footer ConfirmButton); hidden with the button while LuckClaimed shows
 
@@ -22,6 +20,7 @@ local Shared = {}
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
@@ -29,9 +28,12 @@ local Config = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("R
 local Notify = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("Notify"))
 local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MainGuiLayout"))
 local MenuMovement = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MenuMovement"))
+local UiSounds = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("UiSounds"))
+local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local POP_IN = TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-local ROBUX = utf8.char(0xE002) -- Roblox's Robux glyph, as authored in RobuxPrice
+local RAINBOW_CYCLE = 3 -- seconds for the rainbow on PurchaseButton to scroll one full loop
+local ROBUX =utf8.char(0xE002) -- Roblox's Robux glyph, as authored in RobuxPrice
 
 local player = Players.LocalPlayer
 local prompting = false
@@ -53,7 +55,7 @@ function Local.Owned(): number
 end
 
 function Local.Active(): boolean
-	return Local.Read("rainbowWormActive") == true
+	return player:GetAttribute(Config.ReadyAttribute) == true
 end
 
 function Local.LoadPrice(label: TextLabel?)
@@ -106,6 +108,56 @@ function Local.BindDetails(mainGui: ScreenGui, root: GuiObject, details: GuiButt
 	end
 end
 
+-- Scrolls PurchaseButton's rainbow UIGradient: the authored colours are treated as one loop
+-- (the last wraps back into the first) and the sequence is rebuilt each frame, phase-shifted,
+-- so the bands slide along the gradient with no seam. Runs only while the button is on screen.
+function Local.AnimateRainbow(button: GuiObject)
+	local gradient = button:FindFirstChildOfClass("UIGradient")
+	if not gradient then
+		return
+	end
+	local colors = {}
+	for _, keypoint in gradient.Color.Keypoints do
+		table.insert(colors, keypoint.Value)
+	end
+	local count = #colors
+	if count < 2 then
+		return
+	end
+
+	-- Colour at position x (any number) on the looping palette, one colour per 1/count.
+	local function sample(x: number): Color3
+		local scaled = (x % 1) * count
+		local index = math.floor(scaled)
+		local a = colors[index + 1]
+		local b = colors[(index + 1) % count + 1]
+		return a:Lerp(b, scaled - index)
+	end
+
+	local phase = 0
+	RunService.RenderStepped:Connect(function(dt)
+		local root = button.Parent
+		if not button.Visible or not (root and root:IsA("GuiObject") and root.Visible) then
+			return
+		end
+		phase = (phase + dt / RAINBOW_CYCLE) % 1
+		local keypoints = { ColorSequenceKeypoint.new(0, sample(phase)) }
+		local stops = {}
+		for k = 0, count - 1 do
+			local t = (k / count - phase) % 1
+			if t > 0.001 and t < 0.999 then
+				table.insert(stops, t)
+			end
+		end
+		table.sort(stops)
+		for _, t in stops do
+			table.insert(keypoints, ColorSequenceKeypoint.new(t, sample(phase + t)))
+		end
+		table.insert(keypoints, ColorSequenceKeypoint.new(1, sample(phase + 1)))
+		gradient.Color = ColorSequence.new(keypoints)
+	end)
+end
+
 function Shared.OnStart()
 	local mainGui = player:WaitForChild("PlayerGui"):WaitForChild("MainGui") :: ScreenGui
 	mainGui.ResetOnSpawn = false
@@ -126,6 +178,7 @@ function Shared.OnStart()
 		useCount.Text = tostring(Config.UseCost)
 	end
 	Local.LoadPrice(robuxPrice)
+	Local.AnimateRainbow(button)
 	if details and details:IsA("GuiButton") then
 		Local.BindDetails(mainGui, root, details)
 	end
@@ -153,15 +206,19 @@ function Shared.OnStart()
 		if active and not wasActive then
 			claimedScale.Scale = 0.6
 			TweenService:Create(claimedScale, POP_IN, { Scale = 1 }):Play()
+			UiSounds.Play("WormUse")
 		end
 		wasActive = active
 	end
 	paint()
 	Data.client.rainbowWorms.Changed(paint)
-	Data.client.rainbowWormActive.Changed(paint)
+	player:GetAttributeChangedSignal(Config.ReadyAttribute):Connect(paint)
 
 	button.Activated:Connect(function()
 		if Local.Active() or prompting then
+			return
+		end
+		if not TutorialGate.Check("RainbowWorm") then
 			return
 		end
 		if Local.Owned() >= Config.UseCost then

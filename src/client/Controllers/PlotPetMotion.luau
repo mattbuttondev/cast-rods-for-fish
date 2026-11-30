@@ -171,8 +171,11 @@ end
 function Local.Clamp(pet: Pet, point: Vector3): Vector3
 	local cf, half = Local.Bounds(pet.plot)
 	local p = cf:PointToObjectSpace(point)
-	local rx = math.max(half.X - pet.radius, half.X * MIN_ROAM)
-	local rz = math.max(half.Z - pet.radius, half.Z * MIN_ROAM)
+	-- Pets too big for the wander area still roam MIN_ROAM of it, but never so far that their
+	-- body (radius / 0.8) crosses the fence (half / 0.72).
+	local body = pet.radius / 0.8
+	local rx = math.max(half.X - pet.radius, math.max(math.min(half.X * MIN_ROAM, half.X / 0.72 - body), 0))
+	local rz = math.max(half.Z - pet.radius, math.max(math.min(half.Z * MIN_ROAM, half.Z / 0.72 - body), 0))
 	local clamped = cf:PointToWorldSpace(V(math.clamp(p.X, -rx, rx), p.Y, math.clamp(p.Z, -rz, rz)))
 	return V(clamped.X, pet.groundY, clamped.Z)
 end

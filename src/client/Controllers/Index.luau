@@ -25,6 +25,7 @@ local CreatureIcon = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForCh
 local BackpackGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("BackpackGate"))
 local MenuMovement = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MenuMovement"))
 local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MainGuiLayout"))
+local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local STAGES = {
 	{
@@ -207,6 +208,13 @@ type StageUi = {
 
 -- Pixel layout of FishingPondStage before it was converted to scale. Stage width is the
 -- scrolling frame's width; scrollH is that frame's height, which scale is relative to.
+-- Stage banner/icon art is only set from code, so hand it to Controllers/GuiPreload.
+Shared.PreloadImages = {}
+for _, info in STAGES do
+	table.insert(Shared.PreloadImages, info.Container)
+	table.insert(Shared.PreloadImages, info.Icon)
+end
+
 local DESIGN = {
 	stageW = 868,
 	scrollH = 495,
@@ -385,7 +393,13 @@ function Local.FitCanvas()
 			layout.Padding = padding
 		end
 	end
-	local nextSize = UDim2.fromOffset(layout.AbsoluteContentSize.X + RING_OUTSET, layout.AbsoluteContentSize.Y + RING_OUTSET)
+	-- Width follows the window, never the content: the stages are scale-sized against the
+	-- canvas, so a content-based width fed itself and never shrank on small screens.
+	local windowX = scrolling.AbsoluteWindowSize.X
+	if windowX <= 0 then
+		return
+	end
+	local nextSize = UDim2.fromOffset(windowX, layout.AbsoluteContentSize.Y + RING_OUTSET)
 	if scrolling.CanvasSize ~= nextSize then
 		scrolling.CanvasSize = nextSize
 	end
@@ -600,6 +614,11 @@ function Local.SetOpen(on: boolean)
 	end
 end
 
+-- A cast starting closes this menu (MainGuiLayout.CloseMenus).
+MainGuiLayout.OnCloseMenus(function()
+	Local.SetOpen(false)
+end)
+
 function Shared.OnStart()
 	local player = Players.LocalPlayer
 	local playerGui = player:WaitForChild("PlayerGui")
@@ -712,7 +731,7 @@ function Shared.OnStart()
 		end
 		layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(Local.FitCanvas)
 	end
-	scrolling:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+	scrolling:GetPropertyChangedSignal("AbsoluteWindowSize"):Connect(function()
 		task.defer(Local.FitCanvas)
 	end)
 	task.defer(Local.FitCanvas)
@@ -724,6 +743,9 @@ function Shared.OnStart()
 	end
 
 	indexButton.Activated:Connect(function()
+		if not TutorialGate.Check("Index") then
+			return
+		end
 		Local.SetOpen(true)
 	end)
 	closeButton.Activated:Connect(function()

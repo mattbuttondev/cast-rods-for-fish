@@ -1,5 +1,6 @@
 local Local = {}
 local Shared = {}
+local TutorialGate = require(game:GetService("ReplicatedStorage"):WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
@@ -10,10 +11,13 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local PlotsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Plots"))
 local TrainingZonesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("TrainingZones"))
+local AdminConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Admin"))
 local FishingServer = require(ServerScriptService:WaitForChild("Services"):WaitForChild("FishingServer"))
 local FishingCreatures = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("FishingCreatures"))
+local CreatureVariants = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("CreatureVariants"))
 local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
 local Notifications = require(ServerScriptService:WaitForChild("Services"):WaitForChild("Notifications"))
+local Gamepasses = require(ServerScriptService:WaitForChild("Services"):WaitForChild("Gamepasses"))
 
 local plotsFolder = workspace:WaitForChild("World"):WaitForChild("Lobby"):WaitForChild("Plots")
 
@@ -173,7 +177,7 @@ function Local.EnsureBaseOffsets(folder: Folder)
 	end
 end
 
-Local.TemplateRevision = 3
+Local.TemplateRevision = 4
 
 function Local.ApplyFenceRankSwaps(fences: { any })
 	local swaps = PlotsConfig.FenceRankSwap
@@ -231,6 +235,22 @@ function Local.EnsureTemplates(): Folder
 		-- Anchor to the pad Base (shared facing), not the Plot pivot.
 		Local.CaptureBaseOffset(clone, entry.fence:GetPivot())
 		clone.Parent = folder
+	end
+
+	-- Tiers beyond the five pads (tier 6 Diamond...) are authored in ServerStorage.ExtraPlotFences,
+	-- each with a FenceTier attribute and left where it would stand on its plot.
+	local extra = ServerStorage:FindFirstChild("ExtraPlotFences")
+	if extra then
+		for _, fence in extra:GetChildren() do
+			local tier = fence:GetAttribute("FenceTier")
+			if fence:IsA("Model") and typeof(tier) == "number" and tier <= PlotsConfig.MaxTier
+				and not folder:FindFirstChild("Tier" .. tier) then
+				local clone = fence:Clone()
+				clone.Name = "Tier" .. tier
+				Local.CaptureBaseOffset(clone, fence:GetPivot())
+				clone.Parent = folder
+			end
+		end
 	end
 
 	folder:SetAttribute("Revision", Local.TemplateRevision)
@@ -361,6 +381,24 @@ function Local.EnsureZoneTemplates(): Folder?
 			end
 		end
 	end
+	-- Tiers beyond the plots' own pads (there are only 5 plots) are authored in
+	-- ServerStorage.ExtraTrainingZones, each carrying ZoneTier and its BaseOffset from a stub.
+	local extra = ServerStorage:FindFirstChild("ExtraTrainingZones")
+	if extra then
+		for _, zone in extra:GetChildren() do
+			local tier = zone:GetAttribute("ZoneTier")
+			if zone:IsA("Model") and typeof(tier) == "number" and not found[tier]
+				and typeof(zone:GetAttribute("BaseOffset")) == "CFrame" then
+				local clone = zone:Clone()
+				clone.Name = "Tier" .. tier
+				local entry = TrainingZonesConfig.Get(tier)
+				if entry then
+					clone:SetAttribute("Theme", entry.DisplayName)
+				end
+				found[tier] = clone
+			end
+		end
+	end
 	if next(found) == nil then
 		return nil
 	end
@@ -473,11 +511,8 @@ function Local.FormatRate(rate: number): string
 	if rate <= 0 then
 		return "$0/s"
 	end
-	for _, unit in { { 1e12, "T" }, { 1e9, "B" }, { 1e6, "M" }, { 1e3, "K" } } do
-		if rate >= unit[1] then
-			local text = string.format("%.1f", math.floor(rate / unit[1] * 10) / 10):gsub("%.0$", "")
-			return `${text}{unit[2]}/s`
-		end
+	if rate >= 1000 then
+		return `${NumberFormat.Abbreviate(rate)}/s`
 	end
 	local text = string.format("%.1f", rate):gsub("%.0$", "")
 	return `${text}/s`
@@ -587,7 +622,7 @@ function Local.UpdateOwnerIncome(player: Player)
 	local anchor = slot.model:FindFirstChild("OwnerBillboard")
 	local income = anchor and anchor:FindFirstChild("Income", true)
 	if income and income:IsA("TextLabel") then
-		income.Text = Local.FormatRate(Local.IncomeRate(data))
+		income.Text = Local.FormatRate(Local.IncomeRate(data) * Gamepasses.CashMultiplier(player))
 	end
 end
 
@@ -669,6 +704,15 @@ function Local.InPlacementBounds(plot: Model, worldPos: Vector3): boolean
 	return math.abs(localPos.X) <= size.X * 0.5 and math.abs(localPos.Z) <= size.Z * 0.5
 end
 
+-- Plot display size (largest dimension, studs) for a pet `size` studs big at PetScale with its
+-- size variant: a smooth cap that keeps small pets near their size and never passes
+-- PetDisplayMax (Configs.Plots).
+function Local.PetDisplaySize(size: number): number
+	local limit = PlotsConfig.PetDisplayMax or 34
+	local softness = PlotsConfig.PetDisplaySoftness or 2
+	return size / (1 + (size / limit) ^ softness) ^ (1 / softness)
+end
+
 function Local.BuildPlacedPet(creatureId: string): Model?
 	local template = FishingCreatures.Template(creatureId)
 	if not template then
@@ -681,9 +725,13 @@ function Local.BuildPlacedPet(creatureId: string): Model?
 	-- Streams in whole, so the client wander animation (PlotPetMotion) sees every part.
 	model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 	FishingCreatures.ScaleToNormalSize(model, id)
-	model:ScaleTo(model:GetScale() * PlotsConfig.PetScale)
-	-- Variant keys: recolour for the mutation and grow by the size multiplier.
-	FishingCreatures.ApplyLook(model, id, true)
+	-- Variant keys: recolour for the mutation (sizing is done below, squeezed to fit the plot).
+	FishingCreatures.ApplyLook(model, id, false)
+	local normal = FishingCreatures.NormalSize(id)
+	if normal > 1e-3 then
+		local shown = Local.PetDisplaySize(normal * PlotsConfig.PetScale * CreatureVariants.VisualMultiplier(id))
+		model:ScaleTo(model:GetScale() * shown / normal)
+	end
 	for _, descendant in model:GetDescendants() do
 		if descendant:IsA("BasePart") then
 			descendant.Anchored = true
@@ -751,6 +799,10 @@ function Local.TierOf(data): number
 	return PlotsConfig.DefaultTier
 end
 
+function Local.NotifyFull(player: Player, count: number)
+	Notifications.Send(player, "Error", `Your plot is full! ({count} animals)`)
+end
+
 -- Puts one backpack animal on the plot. No cooldown and no save; callers own both.
 function Local.CommitPlace(player: Player, creatureId: any, worldPos: any, yaw: any): boolean
 	if typeof(creatureId) ~= "string" or typeof(worldPos) ~= "Vector3" then
@@ -771,6 +823,7 @@ function Local.CommitPlace(player: Player, creatureId: any, worldPos: any, yaw: 
 
 	local pets = Local.ReadPets(data)
 	if #pets >= PlotsConfig.PetCap(Local.TierOf(data)) then
+		Local.NotifyFull(player, #pets)
 		return false
 	end
 
@@ -902,7 +955,12 @@ function Local.AutoPlace(player: Player, creatureId: any): boolean
 	if not slot or not data then
 		return false
 	end
-	local spot = Local.FindSpot(slot, Local.ReadPets(data))
+	local pets = Local.ReadPets(data)
+	if #pets >= PlotsConfig.PetCap(Local.TierOf(data)) then
+		Local.NotifyFull(player, #pets)
+		return false
+	end
+	local spot = Local.FindSpot(slot, pets)
 	if not spot then
 		return false
 	end
@@ -929,7 +987,8 @@ function Local.BestBackpackId(data): string?
 	return bestId
 end
 
--- Fills empty plot spots with the highest-earning backpack animals.
+-- Fills empty plot spots with the highest-earning backpack animals, then swaps the weakest
+-- placed pets (back to the backpack) for better backpack animals on the same spot.
 function Local.EquipBest(player: Player)
 	local data = Data.server[player]
 	if not data or not Local.OwnedSlot(player) then
@@ -946,6 +1005,41 @@ function Local.EquipBest(player: Player)
 			break
 		end
 		if not Local.AutoPlace(player, id) then
+			break
+		end
+		placed = true
+	end
+	-- Plot full: swap the weakest placed earners for better backpack animals, in place.
+	local slot = Local.OwnedSlot(player)
+	for _ = 1, cap do
+		local bestId = Local.BestBackpackId(data)
+		if not bestId or not slot then
+			break
+		end
+		local weakest = nil
+		local weakestRate = math.huge
+		for _, pet in Local.ReadPets(data) do
+			local rate = FishingCreatures.MoneyPerSecond(pet.creatureId)
+			if rate < weakestRate then
+				weakestRate = rate
+				weakest = pet
+			end
+		end
+		if not weakest or FishingCreatures.MoneyPerSecond(bestId) <= weakestRate then
+			break
+		end
+		local removedData, entry = Local.RemovePlaced(player, weakest.id)
+		if not removedData or not entry then
+			break
+		end
+		local count = FishingServer.CountOf(data.inventory[entry.creatureId]()) + 1
+		data.inventory[entry.creatureId](count)
+		FishingServer.SyncCreatureTool(player, entry.creatureId, count)
+		local worldPos = (slot.model:GetPivot() * CFrame.new(entry.x, entry.y, entry.z)).Position
+		if not Local.CommitPlace(player, bestId, worldPos, entry.yaw) then
+			-- Put the old pet back where it was rather than leave a gap.
+			Local.CommitPlace(player, entry.creatureId, worldPos, entry.yaw)
+			placed = true
 			break
 		end
 		placed = true
@@ -1031,13 +1125,17 @@ function Local.OnPlotMenu(player: Player, action: any, arg: any)
 	end
 	lastMenuAt[player] = now
 	if action == "Equip" then
-		if Local.AutoPlace(player, arg) then
+		if TutorialGate.Allows("PlacePet", player, Notifications) and Local.AutoPlace(player, arg) then
 			Local.Save(player)
 		end
 	elseif action == "EquipBest" then
-		Local.EquipBest(player)
+		if TutorialGate.Allows("EquipBest", player, Notifications) then
+			Local.EquipBest(player)
+		end
 	elseif action == "SellPlaced" then
-		Local.SellPlaced(player, arg)
+		if TutorialGate.Allows("Sell", player, Notifications) then
+			Local.SellPlaced(player, arg)
+		end
 	end
 end
 
@@ -1120,7 +1218,7 @@ function Local.PayIncome(player: Player)
 	if typeof(current) ~= "number" then
 		current = 0
 	end
-	data.money(current + rate * dt)
+	data.money(current + rate * Gamepasses.CashMultiplier(player) * dt)
 end
 
 -- Prefer the middle plot, then fill outward (e.g. 5 pads → 3, 2, 4, 1, 5).
@@ -1225,7 +1323,11 @@ function Local.SetTier(player: Player, tier: any)
 	Local.Refresh(player)
 end
 
+-- SetPlotTier / SetZoneTier are admin-panel remotes: Configs.Admin's account only.
 function Local.OnSetTierRequest(player: Player, tier: any)
+	if not AdminConfig.IsAdmin(player) then
+		return
+	end
 	Local.SetTier(player, tier)
 end
 
@@ -1239,6 +1341,9 @@ function Local.Upgrade(player: Player)
 		return
 	end
 	lastUpgradeAt[player] = now
+	if not TutorialGate.Allows("PlotUpgrade", player, Notifications) then
+		return
+	end
 
 	local slot = Local.OwnedSlot(player)
 	local data = Data.server[player]
@@ -1297,6 +1402,9 @@ function Local.UpgradeZone(player: Player)
 		return
 	end
 	lastZoneUpgradeAt[player] = now
+	if not TutorialGate.Allows("ZoneUpgrade", player, Notifications) then
+		return
+	end
 
 	local slot = Local.OwnedSlot(player)
 	local data = Data.server[player]
@@ -1324,6 +1432,9 @@ function Local.UpgradeZone(player: Player)
 end
 
 function Local.OnSetZoneTierRequest(player: Player, tier: any)
+	if not AdminConfig.IsAdmin(player) then
+		return
+	end
 	Local.SetZoneTier(player, tier)
 end
 
@@ -1332,6 +1443,9 @@ function Local.OnPlacePetRequest(player: Player, creatureName: any, worldPos: an
 end
 
 function Local.OnPickupPetRequest(player: Player, petId: any)
+	if not TutorialGate.Allows("PickupPet", player, Notifications) then
+		return
+	end
 	Local.PickupPet(player, petId)
 end
 

@@ -10,6 +10,9 @@
 		Container.DoubleClaimButton    prompts Configs.OfflineEarnings.DoubleProductId (price from
 		                               the product, in .Frame.Price); "coming soon" until it's set
 
+	Not shown during the tutorial (Scripts/TutorialGate): the earnings stay banked and the popup
+	opens once the tutorial is complete.
+
 	Every Config.ReminderInterval seconds (first after ReminderFirstDelay) the
 	MessageFrame.OfflineEarningsReminder banner says how much the plot would earn over a full
 	MaxSeconds away: income x MaxSeconds x RateMultiplier. Skipped while the plot earns nothing
@@ -32,7 +35,9 @@ local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForC
 local MenuMovement = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MenuMovement"))
 local Notify = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("Notify"))
 local UiSounds = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("UiSounds"))
+local MoneyFly = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MoneyFly"))
 local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
+local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local POP_IN = TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 -- The earnings count up from $0 when the popup opens, ticking (Scripts/UiSounds "Tick") each
@@ -47,6 +52,7 @@ local mainGui: ScreenGui
 local frame: GuiObject
 local scale: UIScale
 local cashLabel: TextLabel?
+local earningsIcon: GuiObject? -- the popup's money icon: claimed cash flies out of it
 local awayLabel: TextLabel?
 local hudHold = MainGuiLayout.NewHudHold()
 local isOpen = false
@@ -142,6 +148,17 @@ function Local.CountUp()
 	end)
 end
 
+function Local.FlyMoney()
+	local from = earningsIcon
+	local stats = MainGuiLayout.Stats(mainGui)
+	local cashRow = stats and stats:FindFirstChild("Cash")
+	local target = cashRow and cashRow:FindFirstChild("Icon")
+	if not (from and from:IsA("ImageLabel") and target and target:IsA("GuiObject")) then
+		return
+	end
+	MoneyFly.Burst(from.AbsolutePosition + from.AbsoluteSize / 2, target, from.Image)
+end
+
 function Local.SetOpen(open: boolean)
 	if open == isOpen then
 		if open then
@@ -158,6 +175,9 @@ function Local.SetOpen(open: boolean)
 		TweenService:Create(scale, POP_IN, { Scale = 1 }):Play()
 		Local.CountUp()
 	else
+		-- Earnings only go to 0 when they're paid out (CLAIM or 2x), so closing = claimed: the
+		-- money flies from the popup's icon into the cash stat.
+		Local.FlyMoney()
 		counting = 0
 		frame.Visible = false
 		hudHold:Restore()
@@ -165,7 +185,12 @@ function Local.SetOpen(open: boolean)
 end
 
 function Local.Sync()
-	Local.SetOpen(Local.Read("offlineEarnings") > 0)
+	local earned = Local.Read("offlineEarnings") > 0
+	-- Held back until the tutorial is complete (the earnings stay banked); one already open stays.
+	if earned and not isOpen and TutorialGate.InTutorial() then
+		return
+	end
+	Local.SetOpen(earned)
 end
 
 -- $/s of the pets on the plot (same sum as the server's Plots.IncomeRate).
@@ -226,7 +251,8 @@ function Local.LoadPrice(priceLabel: TextLabel?)
 			return MarketplaceService:GetProductInfo(Config.DoubleProductId, Enum.InfoType.Product)
 		end)
 		if ok and info and typeof(info.PriceInRobux) == "number" then
-			priceLabel.Text = tostring(info.PriceInRobux)
+			-- Keep the Robux glyph the label was authored with (U+E002, no space).
+			priceLabel.Text = utf8.char(0xE002) .. tostring(info.PriceInRobux)
 		end
 	end)
 end
@@ -248,6 +274,7 @@ function Shared.OnStart()
 	local panel = frame:FindFirstChild("Frame")
 	local container = panel and panel:FindFirstChild("Container")
 	cashLabel = Local.Find(container, { "Earnings", "Frame", "Cash" }) :: TextLabel?
+	earningsIcon = Local.Find(container, { "Earnings", "Frame", "Icon" }) :: GuiObject?
 	awayLabel = Local.Find(container, { "AwayFor" }) :: TextLabel?
 	local claimButton = Local.Find(container, { "ClaimButton" }) :: GuiButton?
 	local doubleButton = Local.Find(container, { "DoubleClaimButton" }) :: GuiButton?
@@ -294,6 +321,7 @@ function Shared.OnStart()
 	Local.Sync()
 	Data.client.offlineEarnings.Changed(Local.Sync)
 	Data.client.offlineSeconds.Changed(Local.Paint)
+	Data.client.tutorialStep.Changed(Local.Sync) -- opens once the tutorial is complete
 
 	task.spawn(Local.RunReminders)
 end

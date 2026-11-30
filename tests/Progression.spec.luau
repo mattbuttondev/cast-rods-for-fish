@@ -44,17 +44,27 @@ check("level 0 clamps to 1", P:GetPower(0) == 18)
 check("power from level 101", P:GetPower(101) == 518)
 check("stage count from config", #P.Stages == #stages)
 
--- Fractional stage position
+-- Fractional stage position (power units: the Throw Food For Animals lane, PowerStart / PowerLength)
 check("before first stage", P:GetStagePosition(0) == 0 and P:GetStagePosition(-50) == 0)
-check("start stage 1", P:GetStagePosition(2) == 0)
-check("half stage 1", near(P:GetStagePosition(2 + 279 / 2), 0.5))
-check("start stage 2", P:GetStagePosition(281) == 1)
-check("half stage 2", near(P:GetStagePosition(421), 1.5))
-check("start stage 3", P:GetStagePosition(561) == 2)
-check("half stage 10", near(P:GetStagePosition(2661), 9.5))
-check("end of stage 10", P:GetStagePosition(2801) == 10)
+check("start stage 1", P:GetStagePosition(5) == 0)
+check("half stage 1", near(P:GetStagePosition(5 + 84), 0.5))
+check("start stage 2", P:GetStagePosition(173) == 1)
+check("half stage 2", near(P:GetStagePosition(257), 1.5))
+check("start stage 3", P:GetStagePosition(341) == 2)
+check("start stage 6 (190 long)", P:GetStagePosition(845) == 5 and near(P:GetStagePosition(940), 5.5))
+check("half stage 10", near(P:GetStagePosition(1755 + 145), 9.5))
+check("end of stage 10", P:GetStagePosition(2045) == 10)
 check("past content clamps", P:GetStagePosition(1e9) == 10)
-check("initial position dynamic", near(P.InitialPosition, (18 - 2) / 279), P.InitialPosition)
+check("initial position dynamic", near(P.InitialPosition, (18 - 5) / 168), P.InitialPosition)
+
+-- Power -> world distance: same fraction of the same stage
+check("stage 1 start in world", near(P:GetDistanceForPower(5), 2))
+check("half stage 2 in world", near(P:GetDistanceForPower(257), 281 + 140))
+check("half stage 6 in world", near(P:GetDistanceForPower(940), 1401 + 140))
+check("before stage 1 scales", near(P:GetDistanceForPower(2.5), 1))
+check("cast clamps to the world end", P:GetCastDistance(100000, 20) == P:GetContentEnd() - 1)
+check("level 28 perfect throw reaches stage 2", P:GetStageIndex(P:GetCastDistance(28, 20)) == 2 and P:GetStageIndex(P:GetCastDistance(27, 20)) == 1)
+check("XP 1 -> 129 = 54.8K (Throw Food For Animals)", math.abs(P:GetXPBetweenLevels(1, 129) - 54786) < 100, P:GetXPBetweenLevels(1, 129))
 
 -- Geometric interpolation
 local pace = ProgressionConfig.Pace
@@ -67,7 +77,7 @@ check("pace continuous at boundary", near(P:GetPaceMultiplier(1 - 1e-12), P:GetP
 
 -- XP formula + rounding (independent re-derivation)
 local function expected(level: number): number
-	local pos = P:GetStagePosition(18 + 5 * (level - 1))
+	local pos = P:GetStagePosition(18 + 5 * (level - 1)) -- power units
 	local i = math.clamp(math.floor(pos) + 1, 1, #stages)
 	local d = math.clamp(pos - (i - 1), 0, 1)
 	local m = pace[i] ^ (1 - d) * pace[i + 1] ^ d
@@ -133,25 +143,27 @@ local tiers = {}
 for tier = 1, TrainingZones.MaxTier do
 	tiers[tier] = TrainingZones.XpFor(tier)
 end
-check("training tiers 1,4,16,64,256", table.concat(tiers, ",") == "1,4,16,64,256", table.concat(tiers, ","))
-check("5 training zones", #TrainingZones.List == 5)
+check("training tiers double", tiers[1] == 1 and tiers[2] == 2 and tiers[5] == 16 and tiers[TrainingZones.MaxTier] == 2 ^ (TrainingZones.MaxTier - 1), table.concat(tiers, ","))
+check("one zone per tier", #TrainingZones.List == TrainingZones.MaxTier)
 local before = P:GetRequiredXP(37)
-local zones6 = fresh(RS.Configs.TrainingZones)
-zones6.MaxTier = 6
-table.insert(zones6.List, { Tier = 6, Id = "TestZone", DisplayName = "Test Zone" })
-check("6th zone via config", zones6.XpFor(6) == 1024)
-check("6th zone leaves requirements", P:GetRequiredXP(37) == before)
+local zonesMore = fresh(RS.Configs.TrainingZones)
+local nextTier = zonesMore.MaxTier + 1
+zonesMore.MaxTier = nextTier
+table.insert(zonesMore.List, { Tier = nextTier, Id = "TestZone", DisplayName = "Test Zone" })
+check("extra zone via config", zonesMore.XpFor(nextTier) == 2 ^ (nextTier - 1))
+check("extra zone leaves requirements", P:GetRequiredXP(37) == before)
 check("multiplied award", P:IsValidXpAward(TrainingZones.XpFor(5) * 2))
 
 -- Beyond the final stage
-local endLevel = math.ceil((stages[#stages].Start + stages[#stages].Length - 18) / 5) + 1
+local endLevel = math.ceil((stages[#stages].PowerStart + stages[#stages].PowerLength - 18) / 5) + 1
 check("plateau after content", P:GetRequiredXP(endLevel) == P:GetRequiredXP(endLevel + 1000))
 
 -- Appending stages keeps existing requirements
 local extended = table.clone(stages)
 for i = 1, 7 do
 	local last = extended[#extended]
-	table.insert(extended, { Name = `Future {i}`, Start = last.Start + last.Length, Length = 280 })
+	table.insert(extended, { Name = `Future {i}`, Start = last.Start + last.Length, Length = 280,
+		PowerStart = last.PowerStart + last.PowerLength, PowerLength = 300 })
 end
 local P17 = P.new(extended, ProgressionConfig)
 local sameOk = true
@@ -161,15 +173,15 @@ for level = 1, endLevel - 1 do
 	end
 end
 check("appended stages keep old requirements", sameOk)
-check("appended stage recognised", P17:GetStagePosition(2801 + 140) == 10.5)
+check("appended stage recognised", P17:GetStagePosition(2045 + 150) == 10.5)
 check("appended stage uses Pace[11..12]", near(P17:GetPaceMultiplier(10.5), math.sqrt(pace[11] * pace[12])))
 local tooMany = table.clone(extended)
-table.insert(tooMany, { Name = "F18", Start = 4761, Length = 280 })
-table.insert(tooMany, { Name = "F19", Start = 5041, Length = 280 })
+table.insert(tooMany, { Name = "F18", Start = 4761, Length = 280, PowerStart = 4145, PowerLength = 300 })
+table.insert(tooMany, { Name = "F19", Start = 5041, Length = 280, PowerStart = 4445, PowerLength = 300 })
 check("19 stages need more pace values", not pcall(P.new, tooMany, ProgressionConfig))
 
 -- Precision
-local maxReq17 = P17:GetRequiredXP(math.ceil((4761 - 18) / 5) + 5)
+local maxReq17 = P17:GetRequiredXP(math.ceil((4145 - 18) / 5) + 5)
 check("17-stage max requirement < 2^53", maxReq17 < 2 ^ 53, maxReq17)
 check("XP balance arithmetic exact at max", (maxReq17 - 1) + 1 == maxReq17)
 

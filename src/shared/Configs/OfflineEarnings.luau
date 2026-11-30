@@ -14,20 +14,21 @@ local Shared = {}
 Shared.MinSeconds = 60
 
 -- Away time beyond this is not paid.
-Shared.MaxSeconds = 12 * 60 * 60
+-- As in Throw Food For Animals: 2 minutes of income for every hour away, for up to 48 hours.
+Shared.MaxSeconds = 48 * 60 * 60
 
 -- Fraction of the normal plot income paid while away (1 = full rate). Half, so 2x CLAIM pays
 -- what staying online would have.
-Shared.RateMultiplier = 0.5
+Shared.RateMultiplier = 2 / 60
 
--- Reminder banner (MainGui.MessageFrame.OfflineEarningsReminder, Controllers/OfflineEarnings):
+-- Reminder banner (MessagesGui.MessageFrame.OfflineEarningsReminder, Controllers/OfflineEarnings):
 -- "Your animals earn $X offline!", X = plot income x MaxSeconds x RateMultiplier (a full
 -- MaxSeconds away, claimed normally). Not shown while the plot earns nothing. Seconds.
-Shared.ReminderFirstDelay = 120
+Shared.ReminderFirstDelay = 300
 Shared.ReminderInterval = 300
 Shared.ReminderDuration = 6
 
 -- Developer Product for 2x CLAIM. 0 = not set up yet: the button says it's coming soon.
-Shared.DoubleProductId = 0
+Shared.DoubleProductId = 3737319975
 
 return Shared

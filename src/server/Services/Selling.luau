@@ -10,6 +10,7 @@
 
 local Local = {}
 local Shared = {}
+local TutorialGate = require(game:GetService("ReplicatedStorage"):WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -90,6 +91,9 @@ function Local.OnRequest(player: Player, action: any, creatureId: any)
 		return
 	end
 	Local.LastRequest[player] = now
+	if not TutorialGate.Allows("Sell", player, Notifications) then
+		return
+	end
 
 	local data = Data.server[player]
 	if not data then

@@ -11,9 +11,9 @@
 local Shared = {}
 
 Shared.Cards = {
-	{ Card = "SmallCashCard", ProductId = 0 },
-	{ Card = "MediumCashCard", ProductId = 0 },
-	{ Card = "LargeCashCard", ProductId = 0 },
+	{ Card = "SmallCashCard", ProductId = 3737320198 },
+	{ Card = "MediumCashCard", ProductId = 3737320267 },
+	{ Card = "LargeCashCard", ProductId = 3737320412 },
 }
 
 return Shared

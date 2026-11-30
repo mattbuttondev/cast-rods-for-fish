@@ -1,7 +1,8 @@
 --[[
 	Plots
-	Lobby plot pads: five claimable plots, each with five fence tiers.
-	Tier templates are the StudFence models already on the pads (sorted small → large).
+	Lobby plot pads: five claimable plots, each with six fence tiers.
+	Tier templates are the StudFence models already on the pads (sorted small → large), plus
+	tier 6 (Diamond) from ServerStorage.ExtraPlotFences (FenceTier attribute).
 	The walk path (Base parts) is separate scenery and does not change with tier.
 	Training ponds are Configs.TrainingZones (separate upgrade from fence tier).
 ]]
@@ -9,14 +10,24 @@
 local Local = {}
 local Shared = {}
 
-Shared.MaxTier = 5
+Shared.MaxTier = 6
 Shared.DefaultTier = 1
 
 -- After sorting fences small→large, swap these 1-based ranks before naming TierN.
 Shared.FenceRankSwap = { { 2, 3 } }
 
--- Placed pets are shown this many times their catch size.
+-- Placed pets are shown this many times their catch size (normal size x size-variant visual
+-- multiplier)...
 Shared.PetScale = 1.3
+-- ...then soft-capped at PetDisplayMax:
+-- shown = size / (1 + (size / PetDisplayMax) ^ PetDisplaySoftness) ^ (1 / PetDisplaySoftness).
+-- Small pets keep about their real size, big ones grow toward PetDisplayMax but never reach it.
+-- Plot fences are ~42 studs on their narrow side (every tier), so pets above ~40 studs overhang
+-- the fence; PlotPetMotion shrinks a big pet's roaming area (down to standing still) to limit it.
+-- Higher softness = closer to true size before the cap bites. Only the plot model is resized;
+-- catch size, income and sell values are unchanged.
+Shared.PetDisplayMax = 90
+Shared.PetDisplaySoftness = 3
 
 -- Outline around pets you own on a plot (client Highlight).
 Shared.PetHighlight = {
@@ -81,6 +92,7 @@ Shared.MaxPetsForTier = {
 	14,
 	16,
 	18,
+	20,
 }
 
 function Shared.PetCap(tier: number): number
@@ -90,10 +102,11 @@ end
 
 -- Price to upgrade FROM tier N to N+1 (shown on the plot's UpgradeSign).
 Shared.UpgradeCosts = {
-	40e6,
-	400e6,
-	4e9,
-	40e9,
+	40e6, -- -> 2
+	200e12, -- -> 3
+	50e18, -- -> 4
+	100e21, -- -> 5
+	15e24, -- -> 6 (max)
 }
 
 -- nil when already at max tier.

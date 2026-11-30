@@ -34,6 +34,7 @@ local Shared = {}
 local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
+local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
 local Rarities = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Rarities"))
 local UserInputService = game:GetService("UserInputService")
 
@@ -110,15 +111,9 @@ function Local.FormatOdds(odds: number): string
 	return `1 in {withCommas}`
 end
 
--- "$7.5K/s": K / M / B with one decimal, dropping a trailing ".0".
+-- "$7.5K/s": NumberFormat suffixes (K .. Spd) with one decimal, dropping a trailing ".0".
 function Local.FormatMoney(amount: number): string
-	for _, unit in { { 1e9, "B" }, { 1e6, "M" }, { 1e3, "K" } } do
-		if amount >= unit[1] then
-			local text = string.format("%.1f", math.floor(amount / unit[1] * 10) / 10):gsub("%.0$", "")
-			return `${text}{unit[2]}/s`
-		end
-	end
-	return `${math.floor(amount)}/s`
+	return `${NumberFormat.Abbreviate(amount)}/s`
 end
 
 function Local.StingerName(tier: number): string

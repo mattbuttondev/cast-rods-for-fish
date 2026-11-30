@@ -1,6 +1,6 @@
 --[[
 	Notifications (server)
-	Pop-up messages at the top of the screen (MainGui.MessageFrame banners, shown by the client's
+	Pop-up messages at the top of the screen (MessagesGui.MessageFrame banners, shown by the client's
 	Scripts/Notify) sent over Remotes.Notify.
 
 		Notifications.Send(player, "Success" | "Error" | "Notice", text, sound?)
@@ -12,6 +12,8 @@
 local Shared = {}
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local AnnouncementConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Announcements"))
+local FishingCreatures = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("FishingCreatures"))
 
 local KINDS = { Success = true, Error = true, Notice = true }
 local SOUNDS = { Success = true, Error = true, Purchase = true, None = true }
@@ -46,6 +48,23 @@ function Shared.Send(player: Player, kind: string, text: string, sound: string?)
 		return
 	end
 	getRemote():FireClient(player, kind, text, if sound and SOUNDS[sound] then sound else nil)
+end
+
+function Shared.BroadcastGeneric(text: string, animated: boolean, speed: string, displayTime: number, styles: string?)
+	getRemote():FireAllClients("Generic", text, nil, animated, speed, displayTime, styles)
+end
+
+function Shared.AnnounceLuckyCatch(catcher: Player, key: string)
+	local oneIn = FishingCreatures.RevealOdds(key)
+	local tier = AnnouncementConfig.LuckyCatchTier(oneIn)
+	if not tier then
+		return
+	end
+	if tier.ServerWide then
+		getRemote():FireAllClients("LuckyCatch", catcher.Name, key, oneIn)
+	else
+		getRemote():FireClient(catcher, "LuckyCatch", catcher.Name, key, oneIn)
+	end
 end
 
 function Shared.OnStart()

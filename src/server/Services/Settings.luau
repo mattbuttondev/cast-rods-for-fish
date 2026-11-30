@@ -10,6 +10,7 @@ local Shared = {}
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
+local Admin = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Admin"))
 
 -- key -> "volume" (number 0..1) | "toggle" (boolean)
 local KEYS = {
@@ -17,6 +18,11 @@ local KEYS = {
 	sfxVolume = "volume",
 	showOtherPets = "toggle",
 	showOwnPets = "toggle",
+}
+
+local OWNER_KEYS = {
+	showAdminButton = true,
+	showOwnerTitle = true,
 }
 
 function Local.EnsureRemote(name: string): RemoteEvent
@@ -40,7 +46,13 @@ function Local.EnsureRemote(name: string): RemoteEvent
 end
 
 function Local.OnSetSetting(player: Player, key: any, value: any)
-	local kind = typeof(key) == "string" and KEYS[key]
+	if typeof(key) ~= "string" then
+		return
+	end
+	local kind = KEYS[key]
+	if OWNER_KEYS[key] and Admin.IsAdmin(player) then
+		kind = "toggle"
+	end
 	if not kind then
 		return
 	end

@@ -130,11 +130,12 @@ function Local.Start()
 	local FishingCast = require(Scripts:WaitForChild("FishingCast"))
 	local FishingCamera = require(Scripts:WaitForChild("FishingCamera"))
 	local FishingCreatures = require(Scripts:WaitForChild("FishingCreatures"))
+	local VariantLabels = require(Scripts:WaitForChild("VariantLabels"))
 	local FishingUnderwater = require(Scripts:WaitForChild("FishingUnderwater"))
 	local FishingStages = require(Scripts:WaitForChild("FishingStages"))
-	local BaitsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Baits"))
 	local castRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CastRod")
 	local BackpackGate = require(Scripts:WaitForChild("BackpackGate"))
+	local AdminConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Admin"))
 	local Icon = require(ReplicatedStorage:WaitForChild("Packages"):WaitForChild("Satchel"):WaitForChild("SatchelLoader"):WaitForChild("Satchel"):WaitForChild("Packages"):WaitForChild("topbarplus"))
 
 	local player = Players.LocalPlayer
@@ -167,6 +168,7 @@ function Local.Start()
 	local HUD_DESIGN_WIDTH = 1500
 
 	local revealFit: UIScale? = nil
+	local revealTopFit: UIScale? = nil
 
 	local function fitCastHud()
 		local camera = workspace.CurrentCamera
@@ -178,6 +180,9 @@ function Local.Start()
 		castHudFit.Scale = scale
 		if revealFit then
 			revealFit.Scale = scale
+		end
+		if revealTopFit then
+			revealTopFit.Scale = scale
 		end
 	end
 	fitCastHud()
@@ -203,255 +208,711 @@ function Local.Start()
 	-- Picker: choose which creature bites (Default = a normal roll from the landing stage).
 	------------------------------------------------------------------------
 	local selectedCatch: string? = nil -- nil = Default: normal casting
+	-- Admin overrides for the cast's rolled traits (nil = keep the server's roll).
+	local selectedMutation: string? = nil
+	local VariantsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Variants"))
+	local selectedSize: string? = nil
 
 	local function prettyName(id: string): string
 		return FishingCreatures.DisplayName(id)
 	end
 
 	local adminIcon
+	local showAdminButton = true
+	local viewport = Instance.new("Frame")
+	viewport.Name = "AdminViewport"
+	viewport.Size = UDim2.fromScale(1, 1)
+	viewport.BackgroundTransparency = 1
+	viewport.ZIndex = 20
+
 	local picker = Instance.new("Frame")
 	picker.Name = "Picker"
 	picker.AnchorPoint = Vector2.new(0.5, 0.5)
 	picker.Position = UDim2.fromScale(0.5, 0.5)
-	picker.Size = UDim2.fromOffset(720, 640)
-	picker.AutomaticSize = Enum.AutomaticSize.None
-	picker.BackgroundColor3 = Color3.fromRGB(22, 28, 40)
-	picker.BackgroundTransparency = 0
-	picker.BorderSizePixel = 0
-	picker.ClipsDescendants = true
 	picker.Visible = false
-	picker.ZIndex = 20
-	picker.Parent = gui
+	picker.Active = true
+	picker.Parent = viewport
 
-	do
-		local pickerCorner = Instance.new("UICorner")
-		pickerCorner.CornerRadius = UDim.new(0, 16)
-		pickerCorner.Parent = picker
+	-- Build the controls and entry point only for admins.
+	if AdminConfig.IsAdmin(Players.LocalPlayer) then
+		local adminGui = Instance.new("ScreenGui")
+		adminGui.Name = "AdminGui"
+		adminGui.ResetOnSpawn = false
+		adminGui.DisplayOrder = gui.DisplayOrder
+		adminGui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+		adminGui.SafeAreaCompatibility = Enum.SafeAreaCompatibility.None
+		adminGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+		adminGui.Parent = gui.Parent
+		viewport.Parent = adminGui
 
-		local pickerPad = Instance.new("UIPadding")
-		pickerPad.PaddingTop = UDim.new(0, 0)
-		pickerPad.PaddingBottom = UDim.new(0, 0)
-		pickerPad.PaddingLeft = UDim.new(0, 0)
-		pickerPad.PaddingRight = UDim.new(0, 0)
-		pickerPad.Parent = picker
+		-- The sender can read the delivered announcement with the composer still open.
+		do
+			local playerGui = player:WaitForChild("PlayerGui")
+			local messagesGui: ScreenGui? = nil
+			local originalOrder = 0
 
-		local pickerList = Instance.new("UIListLayout")
-		pickerList.Padding = UDim.new(0, 8)
-		pickerList.SortOrder = Enum.SortOrder.LayoutOrder
-		pickerList.Parent = picker
-	end
-
-	do
-		local stroke = Instance.new("UIStroke")
-		stroke.Color = Color3.fromRGB(46, 56, 74)
-		stroke.Thickness = 1
-		stroke.Transparency = 0.15
-		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		stroke.Parent = picker
-	end
-
-	do
-	local function makeLabel(text: string, order: number, color: Color3?)
-		local label = Instance.new("TextLabel")
-		label.Name = text
-		label.BackgroundTransparency = 1
-		label.Size = UDim2.new(1, 0, 0, 18)
-		label.Font = Enum.Font.FredokaOne
-		label.TextSize = 13
-		label.TextXAlignment = Enum.TextXAlignment.Left
-		label.TextColor3 = color or Color3.fromRGB(154, 164, 176)
-		label.Text = text
-		label.LayoutOrder = order
-		label.Parent = picker
-	end
-
-	local catchButtons: { [string]: TextButton } = {}
-
-	local function styleChoice(button: TextButton, selected: boolean)
-		button.BackgroundColor3 = Color3.fromRGB(30, 37, 51)
-		local title = button:FindFirstChild("Title")
-		if title and title:IsA("TextLabel") then
-			title.TextColor3 = Color3.fromRGB(236, 240, 246)
-		end
-		local stroke = button:FindFirstChild("Pick")
-		if stroke and stroke:IsA("UIStroke") then
-			stroke.Color = if selected then Color3.fromRGB(47, 128, 237) else Color3.fromRGB(58, 70, 90)
-			stroke.Thickness = if selected then 2 else 1
-			stroke.Transparency = if selected then 0 else 0.35
-		end
-	end
-
-	local function refreshChoices()
-		for name, button in catchButtons do
-			styleChoice(button, if name == "" then selectedCatch == nil else selectedCatch == name)
-		end
-	end
-
-
-	makeLabel("ADMIN", 0, Color3.fromRGB(255, 208, 52))
-	makeLabel("CATCH", 3)
-
-	local catchList = Instance.new("ScrollingFrame")
-	catchList.Name = "Catches"
-	catchList.BackgroundTransparency = 1
-	catchList.BorderSizePixel = 0
-	catchList.Size = UDim2.new(1, 0, 0, 560)
-	catchList.CanvasSize = UDim2.new()
-	catchList.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	catchList.ScrollBarThickness = 5
-	catchList.ScrollBarImageColor3 = Color3.fromRGB(47, 128, 237)
-	catchList.ScrollingDirection = Enum.ScrollingDirection.Y
-	catchList.LayoutOrder = 4
-	catchList.Parent = picker
-
-	-- The list is split into one section per stage: a header, then a grid of that stage's catches.
-	do
-		local sections = Instance.new("UIListLayout")
-		sections.FillDirection = Enum.FillDirection.Vertical
-		sections.SortOrder = Enum.SortOrder.LayoutOrder
-		sections.Padding = UDim.new(0, 8)
-		sections.Parent = catchList
-	end
-	local catchGrids: { UIGridLayout } = {} -- one per section; placePicker sizes their cells
-
-	local function addCatchButton(name: string?, label: string, order: number, parent: Instance)
-		local button = Instance.new("TextButton")
-		button.Name = name or "Default"
-		button.Size = UDim2.fromScale(1, 1)
-		button.BackgroundColor3 = Color3.fromRGB(30, 37, 51)
-		button.BorderSizePixel = 0
-		button.Text = ""
-		button.AutoButtonColor = false
-		button.ClipsDescendants = true
-		button.LayoutOrder = order
-		button.Parent = parent
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 10)
-		corner.Parent = button
-		local stroke = Instance.new("UIStroke")
-		stroke.Name = "Pick"
-		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		stroke.Color = Color3.fromRGB(58, 70, 90)
-		stroke.Thickness = 1
-		stroke.Transparency = 0.35
-		stroke.Parent = button
-
-		if name and FishingCreatures.Template(name) then
-			local viewport = Instance.new("ViewportFrame")
-			viewport.Name = "Preview"
-			viewport.BackgroundTransparency = 1
-			viewport.Position = UDim2.fromOffset(6, 4)
-			viewport.Size = UDim2.new(1, -12, 1, -30)
-			viewport.Parent = button
-			FishingCreatures.MountIcon(viewport, name) -- same picture as every other GUI
-		else
-			local mark = Instance.new("TextLabel")
-			mark.BackgroundTransparency = 1
-			mark.Size = UDim2.new(1, 0, 1, -36)
-			mark.Font = Enum.Font.FredokaOne
-			mark.TextSize = 28
-			mark.TextColor3 = Color3.fromRGB(186, 196, 210)
-			mark.Text = "Normal"
-			mark.Parent = button
-		end
-
-		local title = Instance.new("TextLabel")
-		title.Name = "Title"
-		title.BackgroundTransparency = 1
-		title.AnchorPoint = Vector2.new(0, 1)
-		title.Position = UDim2.new(0, 0, 1, -8)
-		title.Size = UDim2.new(1, 0, 0, 22)
-		title.Font = Enum.Font.FredokaOne
-		title.TextSize = 14
-		title.TextXAlignment = Enum.TextXAlignment.Center
-		title.TextTruncate = Enum.TextTruncate.AtEnd
-		title.TextColor3 = Color3.fromRGB(236, 240, 246)
-		title.Text = label
-		title.ZIndex = 2
-		title.Parent = button
-
-		button.Activated:Connect(function()
-			selectedCatch = name
-			refreshChoices()
-		end)
-		catchButtons[name or ""] = button
-	end
-
-	do
-		-- A section: an optional stage header, then a grid. `slot` orders sections in the list.
-		local function addSection(title: string?, slot: number): Frame
-			if title then
-				local header = Instance.new("TextLabel")
-				header.Name = title .. "Header"
-				header.BackgroundTransparency = 1
-				header.Size = UDim2.new(1, -8, 0, 28)
-				header.Font = Enum.Font.FredokaOne
-				header.TextSize = 16
-				header.TextXAlignment = Enum.TextXAlignment.Left
-				header.TextYAlignment = Enum.TextYAlignment.Bottom
-				header.TextColor3 = Color3.fromRGB(244, 246, 250)
-				header.Text = title
-				header.LayoutOrder = slot * 2
-				header.Parent = catchList
+			local function syncMessageOrder()
+				local current = playerGui:FindFirstChild("MessagesGui")
+				if not (current and current:IsA("ScreenGui")) then
+					messagesGui = nil
+					return
+				end
+				if current ~= messagesGui then
+					messagesGui = current
+					originalOrder = current.DisplayOrder
+				end
+				current.DisplayOrder = if picker.Visible then math.max(originalOrder, adminGui.DisplayOrder + 1) else originalOrder
 			end
-			local grid = Instance.new("Frame")
-			grid.Name = (title or "Default") .. "Grid"
-			grid.BackgroundTransparency = 1
-			grid.Size = UDim2.new(1, -8, 0, 0)
-			grid.AutomaticSize = Enum.AutomaticSize.Y
-			grid.LayoutOrder = slot * 2 + 1
-			grid.Parent = catchList
-			local layout = Instance.new("UIGridLayout")
+
+			picker:GetPropertyChangedSignal("Visible"):Connect(syncMessageOrder)
+			playerGui.ChildAdded:Connect(function(child)
+				if child.Name == "MessagesGui" then
+					syncMessageOrder()
+				end
+			end)
+			syncMessageOrder()
+		end
+
+		local dark = Color3.fromHex("#101016")
+		local outline = Color3.fromHex("#17151E")
+		local card = Color3.fromHex("#202027")
+		local tile = Color3.fromHex("#32303C")
+		local purple = Color3.fromHex("#8723BC")
+		local pale = Color3.fromHex("#DCD6E7")
+		local white = Color3.new(1, 1, 1)
+
+		local function round(object: GuiObject, radius: number)
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0, radius)
+			corner.Parent = object
+		end
+
+		local function stroke(object: GuiObject, color: Color3, thickness: number, mode: Enum.ApplyStrokeMode)
+			local line = Instance.new("UIStroke")
+			line.Color = color
+			line.Thickness = thickness
+			line.ApplyStrokeMode = mode
+			line.Parent = object
+			return line
+		end
+
+		local function box(parent: Instance, name: string, color: Color3?, radius: number?)
+			local frame = Instance.new("Frame")
+			frame.Name = name
+			frame.BackgroundTransparency = if color then 0 else 1
+			frame.BackgroundColor3 = color or white
+			frame.BorderSizePixel = 0
+			if radius then
+				round(frame, radius)
+			end
+			frame.Parent = parent
+			return frame
+		end
+
+		local function label(parent: Instance, name: string, text: string, size: number)
+			local item = Instance.new("TextLabel")
+			item.Name = name
+			item.BackgroundTransparency = 1
+			item.Font = Enum.Font.FredokaOne
+			item.TextSize = size
+			item.TextColor3 = white
+			item.Text = text
+			item.TextXAlignment = Enum.TextXAlignment.Left
+			stroke(item, dark, if size >= 20 then 2 else 1.5, Enum.ApplyStrokeMode.Contextual)
+			item.Parent = parent
+			return item
+		end
+
+		local function button(parent: Instance, name: string, text: string, size: number)
+			local item = Instance.new("TextButton")
+			item.Name = name
+			item.Text = text
+			item.TextSize = size
+			item.TextColor3 = white
+			item.Font = Enum.Font.FredokaOne
+			item.BackgroundColor3 = tile
+			item.BorderSizePixel = 0
+			round(item, 8)
+			stroke(item, dark, 1.5, Enum.ApplyStrokeMode.Contextual)
+			local border = stroke(item, outline, 1, Enum.ApplyStrokeMode.Border)
+			item.Parent = parent
+			return item, border
+		end
+
+		local function scroller(parent: Instance, name: string, direction: Enum.ScrollingDirection)
+			local scroll = Instance.new("ScrollingFrame")
+			scroll.Name = name
+			scroll.BackgroundTransparency = 1
+			scroll.BorderSizePixel = 0
+			scroll.CanvasSize = UDim2.new()
+			scroll.AutomaticCanvasSize = if direction == Enum.ScrollingDirection.Y then Enum.AutomaticSize.Y else Enum.AutomaticSize.X
+			scroll.ScrollingDirection = direction
+			scroll.ScrollBarThickness = 5
+			scroll.ScrollBarImageColor3 = Color3.fromHex("#C079EC")
+			scroll.Parent = parent
+			return scroll
+		end
+
+		picker.BackgroundColor3 = dark
+		picker.BorderSizePixel = 0
+		round(picker, 15)
+		stroke(picker, outline, 3, Enum.ApplyStrokeMode.Border)
+
+		local header = box(picker, "Header", white, 12)
+		local headerGradient = Instance.new("UIGradient")
+		headerGradient.Color = ColorSequence.new(Color3.fromHex("#AA41D7"), Color3.fromHex("#621198"))
+		headerGradient.Rotation = 90
+		headerGradient.Parent = header
+
+		local title = label(header, "Title", "Admin Panel", 32)
+		title.Position = UDim2.fromOffset(14, 0)
+		title.Size = UDim2.new(1, -72, 1, 0)
+
+		local close = Instance.new("ImageButton")
+		close.Name = "CloseButton"
+		close.BackgroundTransparency = 1
+		close.AnchorPoint = Vector2.new(1, 0.5)
+		close.Position = UDim2.new(1, -4, 0.5, 0)
+		close.Size = UDim2.fromOffset(44, 44)
+		close.Image = "rbxassetid://99252623207091" -- shared with the Animal Index
+		close.ScaleType = Enum.ScaleType.Fit
+		close.Parent = header
+
+		local nav = box(picker, "Navigation", card, 10)
+		local tabs = { "Fishing", "Plot", "Announcement" }
+		local navButtons = {}
+		for _, name in tabs do
+			navButtons[name] = button(nav, "Nav" .. name, name, 16)
+		end
+
+		local pages = box(picker, "Pages", card, 11)
+		local fishing = scroller(pages, "FishingPage", Enum.ScrollingDirection.Y)
+		local plot = scroller(pages, "PlotPage", Enum.ScrollingDirection.Y)
+		local announcement = scroller(pages, "AnnouncementPage", Enum.ScrollingDirection.Y)
+		for _, page in { fishing, plot, announcement } do
+			page.Position = UDim2.fromOffset(3, 3)
+			page.Size = UDim2.new(1, -6, 1, -6)
+			page.VerticalScrollBarInset = Enum.ScrollBarInset.Always
+		end
+
+		local padding = Instance.new("UIPadding")
+		padding.PaddingTop = UDim.new(0, 8)
+		padding.PaddingBottom = UDim.new(0, 10)
+		padding.PaddingLeft = UDim.new(0, 8)
+		padding.PaddingRight = UDim.new(0, 7)
+		padding.Parent = fishing
+
+		local sections = Instance.new("UIListLayout")
+		sections.Padding = UDim.new(0, 7)
+		sections.SortOrder = Enum.SortOrder.LayoutOrder
+		sections.Parent = fishing
+
+		local function chipRow(name: string, order: number, entries: { any }, get: () -> string?, set: (string?) -> ())
+			local row = box(fishing, name)
+			row.LayoutOrder = order
+			row.Size = UDim2.new(1, 0, 0, 49)
+
+			local caption = label(row, "Label", name, 15)
+			caption.Size = UDim2.fromOffset(66, 42)
+
+			local choices = scroller(row, "Choices", Enum.ScrollingDirection.X)
+			choices.Position = UDim2.fromOffset(68, 0)
+			choices.Size = UDim2.new(1, -68, 1, 0)
+			local layout = Instance.new("UIListLayout")
 			layout.FillDirection = Enum.FillDirection.Horizontal
-			layout.FillDirectionMaxCells = 5
+			layout.Padding = UDim.new(0, 6)
 			layout.SortOrder = Enum.SortOrder.LayoutOrder
-			layout.CellPadding = UDim2.fromOffset(8, 8)
-			layout.CellSize = UDim2.new(0.2, -12, 0, 120)
+			layout.Parent = choices
+
+			local chips = {}
+			local function paint()
+				local current = get() or "Random"
+				for id, chip in chips do
+					chip.BackgroundColor3 = if id == current then purple else tile
+				end
+			end
+
+			local options = { { Id = "Random" } }
+			for _, entry in entries do
+				table.insert(options, entry)
+			end
+			for index, entry in options do
+				local chip = button(choices, entry.Id, entry.Id, 14)
+				chip.LayoutOrder = index
+				chip.AutomaticSize = Enum.AutomaticSize.X
+				chip.Size = UDim2.fromOffset(0, 42)
+				chip.TextColor3 = entry.Color or white
+				local inset = Instance.new("UIPadding")
+				inset.PaddingLeft = UDim.new(0, 11)
+				inset.PaddingRight = UDim.new(0, 11)
+				inset.Parent = chip
+				chips[entry.Id] = chip
+				chip.Activated:Connect(function()
+					set(if entry.Id == "Random" then nil else entry.Id)
+					paint()
+				end)
+			end
+			paint()
+		end
+
+		chipRow("Mutation", -2, VariantsConfig.Mutations, function()
+			return selectedMutation
+		end, function(value)
+			selectedMutation = value
+		end)
+		chipRow("Size", -1, VariantsConfig.Sizes, function()
+			return selectedSize
+		end, function(value)
+			selectedSize = value
+		end)
+
+		local catchTitle = label(fishing, "CatchTitle", "Select Catch", 20)
+		catchTitle.Size = UDim2.new(1, 0, 0, 26)
+		catchTitle.LayoutOrder = 0
+
+		local catchGrids = {}
+		local catchButtons = {}
+		local function refreshChoices()
+			for id, choice in catchButtons do
+				local selected = id == (selectedCatch or "")
+				choice.Button.BackgroundColor3 = if selected then Color3.fromHex("#582172") else tile
+				choice.Stroke.Color = if selected then Color3.fromHex("#E897FF") else Color3.fromHex("#484251")
+				choice.Stroke.Thickness = if selected then 2 else 1
+			end
+		end
+
+		local function addCatchSection(name: string, order: number)
+			local stageTitle = label(fishing, name .. "Header", name, 16)
+			stageTitle.TextColor3 = Color3.fromHex("#ECC4FF")
+			stageTitle.Size = UDim2.new(1, 0, 0, 25)
+			stageTitle.LayoutOrder = order * 2
+
+			local grid = box(fishing, name .. "Grid")
+			grid.Size = UDim2.new(1, 0, 0, 0)
+			grid.AutomaticSize = Enum.AutomaticSize.Y
+			grid.LayoutOrder = order * 2 + 1
+			local layout = Instance.new("UIGridLayout")
+			layout.SortOrder = Enum.SortOrder.LayoutOrder
+			layout.CellPadding = UDim2.fromOffset(7, 7)
 			layout.Parent = grid
 			table.insert(catchGrids, layout)
 			return grid
 		end
 
-		addCatchButton(nil, "Default", 0, addSection(nil, 0))
+		local function addCatch(id: string, name: string, order: number, grid: Frame)
+			local tileButton, border = button(grid, id, "", 14)
+			tileButton.LayoutOrder = order
+			catchButtons[id] = { Button = tileButton, Stroke = border }
 
-		local entries = FishingCreatures.All()
-		table.sort(entries, function(a, b)
-			local sa, sb = a.Stage or math.huge, b.Stage or math.huge
-			if sa ~= sb then
-				return sa < sb
+			local hasPreview = FishingCreatures.Template(id) ~= nil
+			if hasPreview then
+				local preview = Instance.new("ViewportFrame")
+				preview.Name = "Preview"
+				preview.BackgroundTransparency = 1
+				preview.Position = UDim2.fromOffset(4, 3)
+				preview.Size = UDim2.new(1, -8, 1, -26)
+				preview.Parent = tileButton
+				FishingCreatures.MountIcon(preview, id)
+			end
+
+			local nameLabel = label(tileButton, "Title", name, 13)
+			nameLabel.AnchorPoint = Vector2.new(0, 1)
+			nameLabel.Position = UDim2.new(0, 3, 1, -2)
+			nameLabel.Size = if hasPreview then UDim2.new(1, -6, 0, 27) else UDim2.new(1, -6, 1, -4)
+			nameLabel.TextXAlignment = Enum.TextXAlignment.Center
+			nameLabel.TextWrapped = true
+			nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+			tileButton.Activated:Connect(function()
+				selectedCatch = id
+				refreshChoices()
+			end)
+		end
+
+		local defaultCatch, defaultBorder = button(fishing, "Default", "Default (normal roll)", 15)
+		defaultCatch.LayoutOrder = 1
+		defaultCatch.Size = UDim2.fromOffset(160, 44)
+		catchButtons[""] = { Button = defaultCatch, Stroke = defaultBorder }
+		defaultCatch.Activated:Connect(function()
+			selectedCatch = nil
+			refreshChoices()
+		end)
+		local creatures = FishingCreatures.All()
+		table.sort(creatures, function(a, b)
+			local stageA, stageB = a.Stage or math.huge, b.Stage or math.huge
+			if stageA ~= stageB then
+				return stageA < stageB
 			end
 			return (a.Order or 0) < (b.Order or 0)
 		end)
-		local stage, grid = false, nil
-		for index, entry in entries do
-			if entry.Stage ~= stage or not grid then
+		local stage, catchGrid
+		for index, entry in creatures do
+			if entry.Stage ~= stage or not catchGrid then
 				stage = entry.Stage
-				local slot = if typeof(stage) == "number" then stage else 999
-				grid = addSection(FishingCreatures.StageName(stage), slot)
+				catchGrid = addCatchSection(FishingCreatures.StageName(stage), if typeof(stage) == "number" then stage else 999)
 			end
-			addCatchButton(entry.Id, entry.DisplayName, index, grid)
+			addCatch(entry.Id, entry.DisplayName, index, catchGrid)
 		end
-	end
-	refreshChoices()
+		refreshChoices()
 
-	do
-		local function placePicker()
-			local camera = workspace.CurrentCamera
-			if not camera then
+		local PlotsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Plots"))
+		local TrainingZonesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("TrainingZones"))
+		local remotes = ReplicatedStorage:WaitForChild("Remotes")
+		local setTierRemote = remotes:WaitForChild("SetPlotTier")
+		local setZoneTierRemote = remotes:WaitForChild("SetZoneTier")
+
+		local function tierSection(name: string, heading: string, description: string, first: number, last: number, get, remote)
+			local section = box(plot, name)
+			local titleLabel = label(section, "Title", heading, 20)
+			titleLabel.Size = UDim2.new(1, 0, 0, 27)
+			local hint = label(section, "Description", description, 14)
+			hint.TextColor3 = pale
+			hint.TextWrapped = true
+			hint.Position = UDim2.fromOffset(0, 28)
+			hint.Size = UDim2.new(1, 0, 0, 34)
+
+			local row = box(section, "Tiers")
+			row.Position = UDim2.fromOffset(0, 67)
+			row.Size = UDim2.new(1, 0, 1, -67)
+			local grid = Instance.new("UIGridLayout")
+			grid.SortOrder = Enum.SortOrder.LayoutOrder
+			grid.CellPadding = UDim2.fromOffset(6, 6)
+			grid.Parent = row
+
+			local buttons = {}
+			local function paint(tier: number)
+				for index, item in buttons do
+					item.BackgroundColor3 = if index == tier then purple else tile
+				end
+			end
+			for tier = first, last do
+				local item = button(row, name .. tier, tostring(tier), 17)
+				item.LayoutOrder = tier
+				item.Activated:Connect(function()
+					remote:FireServer(tier)
+					paint(tier)
+				end)
+				buttons[tier] = item
+			end
+			task.spawn(function()
+				while section.Parent do
+					paint(get())
+					task.wait(0.35)
+				end
+			end)
+			return function(width: number, top: number)
+				local columns = math.clamp(math.floor((width + 6) / 50), 1, math.min(9, last - first + 1))
+				local cellWidth = math.min(62, math.floor((width - 6 * (columns - 1)) / columns))
+				local rows = math.ceil((last - first + 1) / columns)
+				grid.FillDirectionMaxCells = columns
+				grid.CellSize = UDim2.fromOffset(cellWidth, 44)
+				local height = 67 + rows * 50 - 6
+				section.Position = UDim2.fromOffset(9, top)
+				section.Size = UDim2.fromOffset(width, height)
+				return top + height
+			end
+		end
+
+		local fitPlot = tierSection("PlotTier", "Plot Tier",
+			"Fence tiers raise pet capacity (10 / 12 / 14 / 16 / 18).",
+			1, PlotsConfig.MaxTier, function()
+				local value = Data.client.plotTier()
+				if typeof(value) ~= "number" then
+					return PlotsConfig.DefaultTier
+				end
+				return math.clamp(math.floor(value), 1, PlotsConfig.MaxTier)
+			end, setTierRemote)
+
+		local fitZone = tierSection("ZoneTier", "Training Zone Tier",
+			"Upgrades the training zone next to your plot.",
+			0, TrainingZonesConfig.MaxTier, function()
+				local value = Data.client.zoneTier()
+				return if typeof(value) == "number" then TrainingZonesConfig.ClampTier(value) else TrainingZonesConfig.DefaultTier
+			end, setZoneTierRemote)
+
+		local announcementConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Announcements"))
+		local composer = box(announcement, "Composer")
+		composer.Position = UDim2.fromOffset(9, 8)
+		composer.Size = UDim2.new(1, -18, 0, 0)
+		composer.AutomaticSize = Enum.AutomaticSize.Y
+
+		local formLayout = Instance.new("UIListLayout")
+		formLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		formLayout.Padding = UDim.new(0, 8)
+		formLayout.Parent = composer
+
+		local input = Instance.new("TextBox")
+		input.Name = "MessageInput"
+		input.AutoLocalize = false
+		input.AutomaticSize = Enum.AutomaticSize.Y
+		input.LayoutOrder = 2
+		input.BackgroundColor3 = tile
+		input.BorderSizePixel = 0
+		input.ClearTextOnFocus = false
+		input.Font = Enum.Font.FredokaOne
+		input.MultiLine = true
+		input.PlaceholderColor3 = pale
+		input.PlaceholderText = "Write an announcement…"
+		input.Size = UDim2.new(1, 0, 0, 72)
+		input.Text = ""
+		input.TextColor3 = white
+		input.TextSize = 16
+		input.TextWrapped = true
+		input.TextXAlignment = Enum.TextXAlignment.Left
+		input.TextYAlignment = Enum.TextYAlignment.Top
+		round(input, 8)
+		stroke(input, outline, 1, Enum.ApplyStrokeMode.Border)
+		local inputPadding = Instance.new("UIPadding")
+		inputPadding.PaddingTop = UDim.new(0, 8)
+		inputPadding.PaddingBottom = UDim.new(0, 8)
+		inputPadding.PaddingLeft = UDim.new(0, 9)
+		inputPadding.PaddingRight = UDim.new(0, 9)
+		inputPadding.Parent = input
+		local inputLimit = Instance.new("UISizeConstraint")
+		inputLimit.MaxSize = Vector2.new(math.huge, 190)
+		inputLimit.Parent = input
+		input.Parent = composer
+
+		local counter = label(composer, "CharacterCounter", "", 14)
+		counter.LayoutOrder = 1
+		counter.Size = UDim2.new(1, 0, 0, 18)
+		counter.TextXAlignment = Enum.TextXAlignment.Right
+
+		local function choiceRow(name: string, order: number, heading: string, choices: {any}, initial: any, suffix: string, changed: ((any) -> ())?)
+			local row = box(composer, name)
+			row.LayoutOrder = order
+			row.Size = UDim2.new(1, 0, 0, 65)
+			local caption = label(row, "Label", heading, 14)
+			caption.Size = UDim2.new(1, 0, 0, 19)
+			caption.TextColor3 = pale
+
+			local selected = initial
+			local choicesByValue = {}
+			local function select(value)
+				selected = value
+				for key, option in choicesByValue do
+					option.BackgroundColor3 = if key == value then purple else tile
+				end
+				if changed then
+					changed(value)
+				end
+			end
+			for index, value in choices do
+				local option = button(row, tostring(value), tostring(value) .. suffix, 14)
+				option.Position = UDim2.new((index - 1) / #choices, 2, 0, 23)
+				option.Size = UDim2.new(1 / #choices, -4, 0, 42)
+				choicesByValue[value] = option
+				option.Activated:Connect(function()
+					select(value)
+				end)
+			end
+			select(initial)
+			return row, function()
+				return selected
+			end
+		end
+
+		local richText = require(Scripts:WaitForChild("AnnouncementRichText"))
+		local textEditor = require(Scripts:WaitForChild("AnnouncementTextEditor"))
+		local formattingHint = label(composer, "FormattingHint", "Select text to format it, or apply a style to the whole message.", 14)
+		formattingHint.LayoutOrder = 3
+		formattingHint.Size = UDim2.new(1, 0, 0, 19)
+		formattingHint.AutomaticSize = Enum.AutomaticSize.Y
+		formattingHint.TextWrapped = true
+		formattingHint.TextColor3 = pale
+
+		local previewCard = box(composer, "PreviewCard", tile, 8)
+		previewCard.LayoutOrder = 6
+		previewCard.Size = UDim2.new(1, 0, 0, 0)
+		previewCard.AutomaticSize = Enum.AutomaticSize.Y
+		local previewHeading = label(previewCard, "Heading", "Preview", 13)
+		previewHeading.Position = UDim2.fromOffset(9, 5)
+		previewHeading.Size = UDim2.new(1, -18, 0, 18)
+		previewHeading.TextColor3 = pale
+		local preview = label(previewCard, "Message", "", 17)
+		preview.AutoLocalize = false
+		preview.Position = UDim2.fromOffset(9, 26)
+		preview.Size = UDim2.new(1, -18, 0, 0)
+		preview.AutomaticSize = Enum.AutomaticSize.Y
+		preview.TextWrapped = true
+		preview.TextYAlignment = Enum.TextYAlignment.Top
+		local previewPadding = Instance.new("UIPadding")
+		previewPadding.PaddingBottom = UDim.new(0, 8)
+		previewPadding.Parent = preview
+		local editor = textEditor.Attach(input, preview, announcementConfig.MaxCharacters)
+
+		local function toolbar(name: string, order: number, commands: {string})
+			local row = box(composer, name)
+			row.LayoutOrder = order
+			row.Size = UDim2.new(1, 0, 0, 42)
+			local controls = {}
+			for index, command in commands do
+				local control = button(row, command, command, 14)
+				control.Position = UDim2.new((index - 1) / #commands, 2, 0, 0)
+				control.Size = UDim2.new(1 / #commands, -4, 1, 0)
+				controls[command] = control
+			end
+			return controls
+		end
+
+		local formatButtons = toolbar("Formatting", 4, { "Bold", "Italic", "Underline", "Clear" })
+		local paletteButtons = toolbar("Colors", 5, richText.Palette)
+		local flags = { Bold = 1, Italic = 2, Underline = 4 }
+		for name, flag in flags do
+			formatButtons[name].Activated:Connect(function()
+				editor.Toggle(flag)
+			end)
+		end
+		formatButtons.Clear.Activated:Connect(editor.Clear)
+		for index, name in richText.Palette do
+			paletteButtons[name].Activated:Connect(function()
+				editor.SetColor(index - 1)
+			end)
+		end
+		local function paintFormatting()
+			for name, flag in flags do
+				formatButtons[name].BackgroundColor3 = if editor.HasFlag(flag) then purple else tile
+			end
+			for index, name in richText.Palette do
+				paletteButtons[name].BackgroundColor3 = if editor.HasColor(index - 1) then purple else tile
+			end
+		end
+		editor.Changed:Connect(paintFormatting)
+		paintFormatting()
+
+		local speedRow, getSpeed = choiceRow("TypewriterSpeed", 8, "Typing speed",
+			announcementConfig.TypewriterSpeeds, announcementConfig.DefaultSpeed, "")
+		local _, getMode = choiceRow("DisplayMode", 7, "Message style", { "Static", "Typewriter" }, "Static", "", function(mode)
+			speedRow.Visible = mode == "Typewriter"
+		end)
+		local _, getDuration = choiceRow("DisplayTime", 9, "Read time", announcementConfig.DisplayTimes,
+			announcementConfig.DefaultDisplayTime, "s")
+
+		local send = button(composer, "Send", "Send", 15)
+		send.LayoutOrder = 10
+		send.Size = UDim2.new(1, 0, 0, 44)
+		local readyColor = Color3.fromHex("#287749")
+		local overLimitColor = Color3.fromHex("#FF9292")
+
+		local status = label(composer, "Status", "", 14)
+		status.LayoutOrder = 11
+		status.Size = UDim2.new(1, 0, 0, 23)
+		status.AutomaticSize = Enum.AutomaticSize.Y
+		status.TextWrapped = true
+		status.TextColor3 = pale
+
+		local sending = false
+		local function updateCounter()
+			local draft = input.Text
+			local length = utf8.len(draft)
+			local withinLimit = length ~= nil and length <= announcementConfig.MaxCharacters and #draft <= announcementConfig.MaxBytes
+			counter.Text = (if length then tostring(length) else "—") .. "/" .. announcementConfig.MaxCharacters
+			counter.TextColor3 = if withinLimit then pale else overLimitColor
+			local canSend = not sending and withinLimit and draft:find("%S") ~= nil
+			send.Interactable = canSend
+			send.BackgroundColor3 = if canSend then readyColor else tile
+		end
+		input:GetPropertyChangedSignal("Text"):Connect(updateCounter)
+		updateCounter()
+
+		send.Activated:Connect(function()
+			if sending then
 				return
 			end
-			local vp = camera.ViewportSize
-			local origin = gui.AbsolutePosition
-			picker.AutomaticSize = Enum.AutomaticSize.None
-			local width = math.clamp(vp.X - 140, 920, 1120)
-			local height = math.clamp(vp.Y - 120, 700, 780)
-			picker.Size = UDim2.fromOffset(width, height)
-			picker.Position = UDim2.fromOffset(vp.X * 0.5 - origin.X, vp.Y * 0.5 - origin.Y)
-			local row = math.clamp(math.floor((height - 370) / 3), 108, 150)
-			for _, layout in catchGrids do
-				layout.CellSize = UDim2.new(0.2, -12, 0, row)
+			local text = input.Text
+			if not text:find("%S") then
+				status.Text = "Enter an announcement first."
+				return
+			end
+			local length = utf8.len(text)
+			if not length or length > announcementConfig.MaxCharacters or #text > announcementConfig.MaxBytes then
+				status.Text = "Use up to " .. announcementConfig.MaxCharacters .. " characters."
+				return
+			end
+			local remote = remotes:FindFirstChild("SendAnnouncement")
+			if not (remote and remote:IsA("RemoteFunction")) then
+				status.Text = "Announcements are unavailable. Try again."
+				return
+			end
+			sending = true
+			input:ReleaseFocus()
+			input.TextEditable = false
+			send.Text = "Sending…"
+			status.Text = ""
+			updateCounter()
+			local ok, sent, message = pcall(remote.InvokeServer, remote, text, getMode() == "Typewriter", getSpeed(), getDuration(), editor.Styles())
+			sending = false
+			input.TextEditable = true
+			send.Text = "Send"
+			if ok and sent == true then
+				input.Text = ""
+			end
+			status.Text = if ok and typeof(message) == "string" then message else "Could not send. Try again."
+			updateCounter()
+		end)
+
+		local tabPages = { Fishing = fishing, Plot = plot, Announcement = announcement }
+		local function showTab(selected: string)
+			for _, name in tabs do
+				navButtons[name].BackgroundColor3 = if name == selected then purple else tile
+				tabPages[name].Visible = name == selected
 			end
 		end
+		for _, name in tabs do
+			navButtons[name].Activated:Connect(function()
+				showTab(name)
+			end)
+		end
+		showTab("Fishing")
+
+		local designSize = Vector2.new(1060, 720)
+		local function fitPanel()
+			local available = viewport.AbsoluteSize
+			if available.X < 1 or available.Y < 1 then
+				return
+			end
+			local compact = available.X < 820 or available.Y < 572
+			local margin = math.min(if compact then 8 else 24, math.min(available.X, available.Y) * 0.1)
+			local scale = math.min(1, (available.X - 2 * margin) / designSize.X, (available.Y - 2 * margin) / designSize.Y)
+			local size = designSize * scale
+			local width = size.X
+			picker.Size = UDim2.fromOffset(width, size.Y)
+
+			local headerHeight = if compact then 46 else 56
+			header.Position = UDim2.fromOffset(2, 2)
+			header.Size = UDim2.new(1, -4, 0, headerHeight)
+			title.TextSize = if compact then 24 else 32
+
+			local top = headerHeight + (if compact then 8 else 10)
+			local contentX = if compact then 8 else 156
+			local contentY = if compact then top + 53 else top
+			nav.Position = UDim2.fromOffset(8, top)
+			nav.Size = if compact then UDim2.new(1, -16, 0, 47) else UDim2.fromOffset(140, #tabs * 51 + 7)
+			for index, name in tabs do
+				local item = navButtons[name]
+				item.TextSize = if compact then 14 else 16
+				item.Position = if compact then UDim2.new((index - 1) / #tabs, 4, 0, 2) else UDim2.fromOffset(5, 5 + (index - 1) * 51)
+				item.Size = if compact then UDim2.new(1 / #tabs, -8, 0, 43) else UDim2.new(1, -10, 0, 46)
+			end
+			pages.Position = UDim2.fromOffset(contentX, contentY)
+			pages.Size = UDim2.new(1, -contentX - 8, 1, -contentY - 8)
+
+			local catchWidth = width - contentX - 8 - 6 - 5 - 15
+			local columns = math.clamp(math.floor((catchWidth + 7) / 91), 1, 8)
+			local cellWidth = math.max(1, math.floor((catchWidth - 7 * (columns - 1)) / columns))
+			local cellHeight = math.clamp(math.floor(cellWidth * 0.86), 72, if compact then 92 else 112)
+			for _, grid in catchGrids do
+				grid.FillDirectionMaxCells = columns
+				grid.CellSize = UDim2.fromOffset(cellWidth, cellHeight)
+			end
+
+			local plotWidth = math.max(1, width - contentX - 8 - 6 - 5 - 18)
+			local plotBottom = fitPlot(plotWidth, 9)
+			local zoneBottom = fitZone(plotWidth, plotBottom + 16)
+			plot.CanvasSize = UDim2.fromOffset(0, zoneBottom + 10)
+		end
+		viewport:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitPanel)
+		fitPanel()
 
 		local applyingAdmin = false
 		local function setOpen(open: boolean)
@@ -467,12 +928,12 @@ function Local.Start()
 			applyingAdmin = false
 			picker:SetAttribute("Open", open)
 			picker.Visible = open
-			adminIcon:setLabel(if open then "Close" else "Admin")
 		end
 
 		adminIcon = Icon.new()
 		adminIcon:setName("Admin")
-		adminIcon:setLabel("Admin")
+		adminIcon:setImage("rbxasset://textures/ui/Settings/MenuBarIcons/PlayersTabIcon.png")
+		adminIcon:setImageScale(0.62)
 		adminIcon:setCaption("Admin")
 		adminIcon:setLeft()
 		adminIcon:setOrder(10)
@@ -482,445 +943,21 @@ function Local.Start()
 		adminIcon:bindEvent("deselected", function()
 			setOpen(false)
 		end)
+		close.Activated:Connect(function()
+			setOpen(false)
+		end)
 
-		local oldList = picker:FindFirstChildOfClass("UIListLayout")
-		if oldList then
-			oldList:Destroy()
-		end
 		picker:SetAttribute("Open", false)
-		placePicker()
-		local camera = workspace.CurrentCamera
-		if camera then
-			camera:GetPropertyChangedSignal("ViewportSize"):Connect(placePicker)
-		end
-
-		for _, leftover in { "ADMIN", "CATCH" } do
-			local old = picker:FindFirstChild(leftover)
-			if old and old:IsA("GuiObject") then
-				old.Visible = false
-			end
-		end
-
-		local function windowButton(text: string, right: number)
-			local button = Instance.new("TextButton")
-			button.AnchorPoint = Vector2.new(1, 0)
-			button.Position = UDim2.new(1, right, 0, 16)
-			button.Size = UDim2.fromOffset(36, 32)
-			button.BackgroundTransparency = 1
-			button.Font = Enum.Font.FredokaOne
-			button.TextSize = 22
-			button.TextColor3 = Color3.fromRGB(176, 186, 200)
-			button.Text = text
-			button.AutoButtonColor = false
-			button.ZIndex = 24
-			button.Parent = picker
-			button.Activated:Connect(function()
+		local visibility = Data.client.showAdminButton
+		local function refreshAdminVisibility()
+			showAdminButton = visibility() ~= false
+			if not showAdminButton then
 				setOpen(false)
-			end)
+				adminIcon:setEnabled(false)
+			end
 		end
-		windowButton("-", -54)
-		windowButton("x", -16)
-
-		local gameTitle = Instance.new("TextLabel")
-		gameTitle.BackgroundTransparency = 1
-		gameTitle.Position = UDim2.fromOffset(22, 18)
-		gameTitle.Size = UDim2.fromOffset(190, 26)
-		gameTitle.Font = Enum.Font.FredokaOne
-		gameTitle.TextSize = 18
-		gameTitle.TextXAlignment = Enum.TextXAlignment.Left
-		gameTitle.TextColor3 = Color3.fromRGB(244, 246, 250)
-		gameTitle.Text = "Fishing Game"
-		gameTitle.Parent = picker
-
-		local subtitle = Instance.new("TextLabel")
-		subtitle.BackgroundTransparency = 1
-		subtitle.Position = UDim2.fromOffset(22, 44)
-		subtitle.Size = UDim2.fromOffset(190, 18)
-		subtitle.Font = Enum.Font.FredokaOne
-		subtitle.TextSize = 14
-		subtitle.TextXAlignment = Enum.TextXAlignment.Left
-		subtitle.TextColor3 = Color3.fromRGB(154, 166, 184)
-		subtitle.Text = "Admin Panel"
-		subtitle.Parent = picker
-
-		local heading = Instance.new("TextLabel")
-		heading.BackgroundTransparency = 1
-		heading.Position = UDim2.fromOffset(232, 88)
-		heading.Size = UDim2.new(1, -260, 0, 40)
-		heading.Font = Enum.Font.FredokaOne
-		heading.TextSize = 28
-		heading.TextXAlignment = Enum.TextXAlignment.Left
-		heading.TextYAlignment = Enum.TextYAlignment.Center
-		heading.TextColor3 = Color3.fromRGB(244, 246, 250)
-		heading.Text = "Fishing"
-		heading.Parent = picker
-
-		local function frameCard(card: Frame)
-			local corner = Instance.new("UICorner")
-			corner.CornerRadius = UDim.new(0, 12)
-			corner.Parent = card
-			local stroke = Instance.new("UIStroke")
-			stroke.Color = Color3.fromRGB(52, 64, 84)
-			stroke.Thickness = 1
-			stroke.Transparency = 0.2
-			stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-			stroke.Parent = card
-		end
-
-		local catchCard = Instance.new("Frame")
-		catchCard.Name = "CatchCard"
-		catchCard.BackgroundColor3 = Color3.fromRGB(27, 34, 48)
-		catchCard.BorderSizePixel = 0
-		catchCard.Position = UDim2.fromOffset(228, 142)
-		catchCard.Size = UDim2.new(1, -252, 1, -166)
-		catchCard.Parent = picker
-		frameCard(catchCard)
-
-		local catchTitle = Instance.new("TextLabel")
-		catchTitle.BackgroundTransparency = 1
-		catchTitle.Position = UDim2.fromOffset(18, 14)
-		catchTitle.Size = UDim2.new(1, -36, 0, 28)
-		catchTitle.Font = Enum.Font.FredokaOne
-		catchTitle.TextSize = 18
-		catchTitle.TextXAlignment = Enum.TextXAlignment.Left
-		catchTitle.TextColor3 = Color3.fromRGB(244, 246, 250)
-		catchTitle.Text = "Select Catch"
-		catchTitle.Parent = catchCard
-
-		catchList.Parent = catchCard
-		catchList.Position = UDim2.fromOffset(16, 50)
-		catchList.Size = UDim2.new(1, -24, 1, -64)
-
-
-		-- Shared with the background-music heartbeat further down.
-		picker:SetAttribute("MusicEnabled", true)
-
-		local function setupAdminTabs()
-			local Data = require(ReplicatedStorage:WaitForChild("Data"))
-			local PlotsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Plots"))
-			local TrainingZonesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("TrainingZones"))
-			local remotes = ReplicatedStorage:WaitForChild("Remotes")
-			local setTierRemote = remotes:WaitForChild("SetPlotTier")
-			local setMusicRemote = remotes:WaitForChild("SetMusicEnabled")
-
-			local active = Color3.fromRGB(47, 128, 237)
-			local idleNav = Color3.fromRGB(27, 34, 48)
-
-			local function makeNav(name: string, text: string, y: number): TextButton
-				local button = Instance.new("TextButton")
-				button.Name = name
-				button.Position = UDim2.fromOffset(16, y)
-				button.Size = UDim2.fromOffset(188, 44)
-				button.BackgroundColor3 = idleNav
-				button.BorderSizePixel = 0
-				button.Font = Enum.Font.FredokaOne
-				button.TextSize = 16
-				button.TextColor3 = Color3.new(1, 1, 1)
-				button.TextXAlignment = Enum.TextXAlignment.Left
-				button.Text = text
-				button.AutoButtonColor = false
-				button.Parent = picker
-				local corner = Instance.new("UICorner")
-				corner.CornerRadius = UDim.new(0, 8)
-				corner.Parent = button
-				local pad = Instance.new("UIPadding")
-				pad.PaddingLeft = UDim.new(0, 18)
-				pad.Parent = button
-				return button
-			end
-
-			local navFishing = makeNav("NavFishing", "Fishing", 86)
-			local navPlot = makeNav("NavPlot", "Plot", 138)
-			local navSettings = makeNav("NavSettings", "Settings", 190)
-
-			local plotPage = Instance.new("Frame")
-			plotPage.Name = "PlotPage"
-			plotPage.BackgroundTransparency = 1
-			plotPage.Position = UDim2.fromOffset(228, 142)
-			plotPage.Size = UDim2.new(1, -252, 1, -166)
-			plotPage.Visible = false
-			plotPage.Parent = picker
-
-			local plotCard = Instance.new("Frame")
-			plotCard.Name = "PlotCard"
-			plotCard.BackgroundColor3 = Color3.fromRGB(27, 34, 48)
-			plotCard.BorderSizePixel = 0
-			plotCard.Size = UDim2.fromScale(1, 1)
-			plotCard.Parent = plotPage
-			frameCard(plotCard)
-
-			local plotTitle = Instance.new("TextLabel")
-			plotTitle.BackgroundTransparency = 1
-			plotTitle.Position = UDim2.fromOffset(18, 14)
-			plotTitle.Size = UDim2.new(1, -36, 0, 28)
-			plotTitle.Font = Enum.Font.FredokaOne
-			plotTitle.TextSize = 18
-			plotTitle.TextXAlignment = Enum.TextXAlignment.Left
-			plotTitle.TextColor3 = Color3.fromRGB(244, 246, 250)
-			plotTitle.Text = "Plot Tier"
-			plotTitle.Parent = plotCard
-
-			local plotHint = Instance.new("TextLabel")
-			plotHint.BackgroundTransparency = 1
-			plotHint.Position = UDim2.fromOffset(18, 46)
-			plotHint.Size = UDim2.new(1, -36, 0, 20)
-			plotHint.Font = Enum.Font.FredokaOne
-			plotHint.TextSize = 14
-			plotHint.TextXAlignment = Enum.TextXAlignment.Left
-			plotHint.TextColor3 = Color3.fromRGB(154, 166, 184)
-			plotHint.Text = "Fence tier also raises pet capacity (10 / 12 / 14 / 16 / 18)."
-			plotHint.Parent = plotCard
-
-			local row = Instance.new("Frame")
-			row.BackgroundTransparency = 1
-			row.Position = UDim2.fromOffset(18, 84)
-			row.Size = UDim2.new(1, -36, 0, 52)
-			row.Parent = plotCard
-			local rowLayout = Instance.new("UIListLayout")
-			rowLayout.FillDirection = Enum.FillDirection.Horizontal
-			rowLayout.Padding = UDim.new(0, 10)
-			rowLayout.SortOrder = Enum.SortOrder.LayoutOrder
-			rowLayout.Parent = row
-
-			local buttons = {}
-			local selected = active
-			local idle = Color3.fromRGB(36, 46, 64)
-
-			local function currentTier(): number
-				local value = Data.client.plotTier()
-				if typeof(value) ~= "number" then
-					return PlotsConfig.DefaultTier
-				end
-				return math.clamp(math.floor(value), 1, PlotsConfig.MaxTier)
-			end
-
-			local function paint()
-				local tier = currentTier()
-				for index, button in buttons do
-					button.BackgroundColor3 = if index == tier then selected else idle
-				end
-			end
-
-			for tier = 1, PlotsConfig.MaxTier do
-				local button = Instance.new("TextButton")
-				button.Name = "Tier" .. tier
-				button.LayoutOrder = tier
-				button.Size = UDim2.fromOffset(56, 52)
-				button.BackgroundColor3 = idle
-				button.BorderSizePixel = 0
-				button.Font = Enum.Font.FredokaOne
-				button.TextSize = 20
-				button.TextColor3 = Color3.new(1, 1, 1)
-				button.Text = tostring(tier)
-				button.AutoButtonColor = false
-				button.Parent = row
-				local corner = Instance.new("UICorner")
-				corner.CornerRadius = UDim.new(0, 8)
-				corner.Parent = button
-				button.Activated:Connect(function()
-					setTierRemote:FireServer(tier)
-					for index, other in buttons do
-						other.BackgroundColor3 = if index == tier then selected else idle
-					end
-				end)
-				buttons[tier] = button
-			end
-
-			paint()
-			task.spawn(function()
-				while plotCard.Parent do
-					paint()
-					task.wait(0.35)
-				end
-			end)
-
-			-- Training zone tier: its own upgrade, separate from the plot (fence) tier.
-			local setZoneTierRemote = remotes:WaitForChild("SetZoneTier")
-
-			local zoneTitle = plotTitle:Clone()
-			zoneTitle.Position = UDim2.fromOffset(18, 156)
-			zoneTitle.Text = "Training Zone Tier"
-			zoneTitle.Parent = plotCard
-
-			local zoneHint = plotHint:Clone()
-			zoneHint.Position = UDim2.fromOffset(18, 188)
-			zoneHint.Text = "Upgrades the training zone next to your plot."
-			zoneHint.Parent = plotCard
-
-			local zoneRow = Instance.new("Frame")
-			zoneRow.BackgroundTransparency = 1
-			zoneRow.Position = UDim2.fromOffset(18, 226)
-			zoneRow.Size = UDim2.new(1, -36, 0, 52)
-			zoneRow.Parent = plotCard
-			rowLayout:Clone().Parent = zoneRow
-
-			local zoneButtons = {}
-
-			local function currentZoneTier(): number
-				local value = Data.client.zoneTier()
-				if typeof(value) ~= "number" then
-					return TrainingZonesConfig.DefaultTier
-				end
-				return TrainingZonesConfig.ClampTier(value)
-			end
-
-			local function paintZone()
-				local tier = currentZoneTier()
-				for index, button in zoneButtons do
-					button.BackgroundColor3 = if index == tier then selected else idle
-				end
-			end
-
-			-- 0 = no zone (outline only).
-			for tier = 0, TrainingZonesConfig.MaxTier do
-				local button = (buttons[tier] or buttons[1]):Clone()
-				button.Name = "ZoneTier" .. tier
-				button.LayoutOrder = tier
-				button.Text = tostring(tier)
-				button.BackgroundColor3 = idle
-				button.Parent = zoneRow
-				button.Activated:Connect(function()
-					setZoneTierRemote:FireServer(tier)
-					for index, other in zoneButtons do
-						other.BackgroundColor3 = if index == tier then selected else idle
-					end
-				end)
-				zoneButtons[tier] = button
-			end
-
-			paintZone()
-			task.spawn(function()
-				while plotCard.Parent do
-					paintZone()
-					task.wait(0.35)
-				end
-			end)
-
-			local settingsPage = Instance.new("Frame")
-			settingsPage.Name = "SettingsPage"
-			settingsPage.BackgroundTransparency = 1
-			settingsPage.Position = UDim2.fromOffset(228, 142)
-			settingsPage.Size = UDim2.new(1, -252, 1, -166)
-			settingsPage.Visible = false
-			settingsPage.Parent = picker
-
-			local settingsCard = Instance.new("Frame")
-			settingsCard.Name = "SettingsCard"
-			settingsCard.BackgroundColor3 = Color3.fromRGB(27, 34, 48)
-			settingsCard.BorderSizePixel = 0
-			settingsCard.Size = UDim2.fromScale(1, 1)
-			settingsCard.Parent = settingsPage
-			frameCard(settingsCard)
-
-			local settingsTitle = Instance.new("TextLabel")
-			settingsTitle.BackgroundTransparency = 1
-			settingsTitle.Position = UDim2.fromOffset(18, 14)
-			settingsTitle.Size = UDim2.new(1, -36, 0, 28)
-			settingsTitle.Font = Enum.Font.FredokaOne
-			settingsTitle.TextSize = 18
-			settingsTitle.TextXAlignment = Enum.TextXAlignment.Left
-			settingsTitle.TextColor3 = Color3.fromRGB(244, 246, 250)
-			settingsTitle.Text = "Audio"
-			settingsTitle.Parent = settingsCard
-
-			local musicRow = Instance.new("Frame")
-			musicRow.Name = "MusicRow"
-			musicRow.BackgroundColor3 = Color3.fromRGB(36, 46, 64)
-			musicRow.BorderSizePixel = 0
-			musicRow.Position = UDim2.fromOffset(18, 56)
-			musicRow.Size = UDim2.new(1, -36, 0, 64)
-			musicRow.Parent = settingsCard
-			local musicRowCorner = Instance.new("UICorner")
-			musicRowCorner.CornerRadius = UDim.new(0, 10)
-			musicRowCorner.Parent = musicRow
-
-			local musicLabel = Instance.new("TextLabel")
-			musicLabel.BackgroundTransparency = 1
-			musicLabel.Position = UDim2.fromOffset(18, 12)
-			musicLabel.Size = UDim2.new(1, -120, 0, 24)
-			musicLabel.Font = Enum.Font.FredokaOne
-			musicLabel.TextSize = 16
-			musicLabel.TextXAlignment = Enum.TextXAlignment.Left
-			musicLabel.TextColor3 = Color3.fromRGB(244, 246, 250)
-			musicLabel.Text = "Music"
-			musicLabel.Parent = musicRow
-
-			local musicHint = Instance.new("TextLabel")
-			musicHint.BackgroundTransparency = 1
-			musicHint.Position = UDim2.fromOffset(18, 34)
-			musicHint.Size = UDim2.new(1, -120, 0, 18)
-			musicHint.Font = Enum.Font.FredokaOne
-			musicHint.TextSize = 13
-			musicHint.TextXAlignment = Enum.TextXAlignment.Left
-			musicHint.TextColor3 = Color3.fromRGB(154, 166, 184)
-			musicHint.Text = "Background track while exploring"
-			musicHint.Parent = musicRow
-
-			local musicToggle = Instance.new("TextButton")
-			musicToggle.Name = "MusicToggle"
-			musicToggle.AnchorPoint = Vector2.new(1, 0.5)
-			musicToggle.Position = UDim2.new(1, -16, 0.5, 0)
-			musicToggle.Size = UDim2.fromOffset(72, 34)
-			musicToggle.BorderSizePixel = 0
-			musicToggle.Font = Enum.Font.FredokaOne
-			musicToggle.TextSize = 14
-			musicToggle.TextColor3 = Color3.new(1, 1, 1)
-			musicToggle.AutoButtonColor = false
-			musicToggle.Parent = musicRow
-			local musicToggleCorner = Instance.new("UICorner")
-			musicToggleCorner.CornerRadius = UDim.new(1, 0)
-			musicToggleCorner.Parent = musicToggle
-
-			local function musicIsOn(): boolean
-				return picker:GetAttribute("MusicEnabled") ~= false
-			end
-
-			local function paintMusicToggle()
-				local on = musicIsOn()
-				musicToggle.BackgroundColor3 = if on then active else Color3.fromRGB(70, 78, 94)
-				musicToggle.Text = if on then "On" else "Off"
-			end
-
-			local function setMusicEnabled(on: boolean)
-				picker:SetAttribute("MusicPrefTouched", true)
-				picker:SetAttribute("MusicEnabled", on)
-				paintMusicToggle()
-				setMusicRemote:FireServer(on)
-			end
-
-			musicToggle.Activated:Connect(function()
-				setMusicEnabled(not musicIsOn())
-			end)
-			paintMusicToggle()
-			picker:GetAttributeChangedSignal("MusicEnabled"):Connect(paintMusicToggle)
-
-			local function showTab(tab: string)
-				heading.Text = tab
-				navFishing.BackgroundColor3 = if tab == "Fishing" then active else idleNav
-				navPlot.BackgroundColor3 = if tab == "Plot" then active else idleNav
-				navSettings.BackgroundColor3 = if tab == "Settings" then active else idleNav
-				catchCard.Visible = tab == "Fishing"
-				plotPage.Visible = tab == "Plot"
-				settingsPage.Visible = tab == "Settings"
-			end
-
-			navFishing.Activated:Connect(function()
-				showTab("Fishing")
-			end)
-			navPlot.Activated:Connect(function()
-				showTab("Plot")
-			end)
-			navSettings.Activated:Connect(function()
-				showTab("Settings")
-			end)
-			showTab("Fishing")
-		end
-		setupAdminTabs()
-
-
-
-
-	end
+		visibility.Changed(refreshAdminVisibility)
+		refreshAdminVisibility()
 	end
 
 	-- Cinematic timing
@@ -1329,7 +1366,8 @@ function Local.Start()
 	local cinematic = nil -- FishingCamera while a cast is playing
 	local casting = false -- true from the click until the camera is handed back
 	local stageFollow = false -- stage banner: from the rod's release until the swimming POV
-	local castId = 0 -- bumps on every cast / respawn so stale timers do nothing
+	local castId = 0 -- bumps on every cast request and respawn so stale timers do nothing
+	local pendingCastId: number? = nil
 	local savedMovement = nil
 	local underwater = nil -- FishingUnderwater during the creature's-eye shot
 
@@ -1477,6 +1515,9 @@ function Local.Start()
 				lockMovement(humanoid, false)
 			end
 			casting = false
+			-- Other players show again (Controllers/CastHiding; "Done" clears the server's flag).
+			player:SetAttribute("CastingHere", nil)
+			castRemote:FireServer("Done")
 			BackpackGate.Show("fishing")
 		end
 
@@ -1512,35 +1553,28 @@ function Local.Start()
 	local REVEAL_COUNT_COLOR = Color3.new(1, 1, 1)
 	local REVEAL_TICK = 0.06
 
+	-- "1 in 48,213", and past a billion "1 in 4.2T" (odds can run far past what %d can print).
 	local function formatOdds(odds: number): string
-		local digits = string.format("%d", odds)
-		local withCommas = digits:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
-		return `1 in {withCommas}`
+		local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
+		if odds >= 1e9 then
+			return `1 in {NumberFormat.Abbreviate(odds)}`
+		end
+		return `1 in {NumberFormat.Commas(odds)}`
 	end
+
+	local oddsTier = VariantsConfig.RevealTier
 
 	local function oddsColor(odds: number): Color3
-		if odds >= 1000000 then
-			return Color3.fromRGB(255, 55, 90)
-		elseif odds >= 1000 then
-			return Color3.fromRGB(255, 90, 70)
-		elseif odds >= 60 then
-			return Color3.fromRGB(255, 196, 72)
-		elseif odds >= 25 then
-			return Color3.fromRGB(196, 128, 255)
-		elseif odds >= 12 then
-			return Color3.fromRGB(90, 186, 255)
-		elseif odds >= 7 then
-			return Color3.fromRGB(126, 236, 72)
-		end
-		return Color3.fromRGB(255, 255, 255)
+		local tier = VariantsConfig.RevealTiers[oddsTier(odds)]
+		return if tier then tier.Color else REVEAL_COUNT_COLOR
 	end
 
-	local function revealSoundName(odds: number): string
-		if odds >= 60 then
+	local function revealSoundName(tier: number): string
+		if tier >= 4 then
 			return "RevealLegendary"
-		elseif odds >= 25 then
+		elseif tier == 3 then
 			return "RevealEpic"
-		elseif odds >= 12 then
+		elseif tier == 2 then
 			return "RevealRare"
 		end
 		return "RevealCommon"
@@ -1588,7 +1622,7 @@ function Local.Start()
 	revealList.FillDirection = Enum.FillDirection.Vertical
 	revealList.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	revealList.SortOrder = Enum.SortOrder.LayoutOrder
-	revealList.Padding = UDim.new(0, 0)
+	revealList.Padding = UDim.new(0, 6)
 	revealList.Parent = revealCard
 
 	local revealScale = Instance.new("UIScale")
@@ -1599,8 +1633,28 @@ function Local.Start()
 	revealMin.MinSize = Vector2.new(340, 0)
 	revealMin.Parent = revealCard
 
-	local function revealLabel(order: number, textSize: number, thickness: number): TextLabel
+	-- `rotates`: wrap it in a plain slot frame (a UIListLayout's direct children ignore
+	-- Rotation); the slot follows the label's Visible.
+	local function revealLabel(order: number, textSize: number, thickness: number, rotates: boolean?): TextLabel
+		local parent: Instance = revealCard
+		local slot: Frame? = nil
+		if rotates then
+			slot = Instance.new("Frame")
+			slot.Name = "Slot"
+			slot.BackgroundTransparency = 1
+			slot.AutomaticSize = Enum.AutomaticSize.XY
+			slot.Size = UDim2.fromOffset(0, 0)
+			slot.LayoutOrder = order
+			slot.ZIndex = 17
+			slot.Parent = revealCard
+			parent = slot
+		end
 		local label = Instance.new("TextLabel")
+		if slot then
+			label:GetPropertyChangedSignal("Visible"):Connect(function()
+				slot.Visible = label.Visible
+			end)
+		end
 		label.BackgroundTransparency = 1
 		label.AutomaticSize = Enum.AutomaticSize.X
 		label.Size = UDim2.fromOffset(0, textSize + 8)
@@ -1610,7 +1664,7 @@ function Local.Start()
 		label.TextXAlignment = Enum.TextXAlignment.Center
 		label.LayoutOrder = order
 		label.ZIndex = 17
-		label.Parent = revealCard
+		label.Parent = parent
 		local stroke = Instance.new("UIStroke")
 		stroke.Name = "Outline"
 		stroke.Color = Color3.new(0, 0, 0)
@@ -1619,15 +1673,52 @@ function Local.Start()
 		return label
 	end
 
-	local revealOdds = revealLabel(1, 64, 5)
+	-- "1 in X": moved to the top of the screen under the rarity word (below), always white.
+	local revealOdds = revealLabel(1, 64, 5, true)
+	revealOdds.Visible = false
+	revealOdds.TextColor3 = Color3.new(1, 1, 1)
 	local revealOddsScale = Instance.new("UIScale")
 	revealOddsScale.Parent = revealOdds
-	local revealName = revealLabel(2, 40, 4)
-	-- Rarity tag ("RARE!"), popped in above the odds when they land on Uncommon or better.
-	local revealRarity = revealLabel(0, 36, 4)
+	-- One line each: mutation (only when it has one) / name / size (only when not normal) / money.
+	local revealMutation = revealLabel(2, 32, 4)
+	revealMutation.Visible = false
+	local revealName = revealLabel(3, 46, 4.5)
+	local revealSize = revealLabel(4, 30, 4)
+	revealSize.Visible = false
+	-- The luck tier appears above the odds once the countdown reaches Lucky.
+	local revealTop = Instance.new("Frame")
+	revealTop.Name = "RevealTop"
+	revealTop.BackgroundTransparency = 1
+	revealTop.AnchorPoint = Vector2.new(0.5, 0)
+	revealTop.Position = UDim2.new(0.5, 0, 0.1, 0)
+	revealTop.Size = UDim2.fromOffset(0, 0)
+	revealTop.ZIndex = 14
+	revealTop.Parent = gui
+	local topFit = Instance.new("UIScale")
+	topFit.Name = "Fit"
+	topFit.Parent = revealTop
+	revealTopFit = topFit
+	fitCastHud()
+	local topStack = Instance.new("Frame")
+	topStack.Name = "Stack"
+	topStack.BackgroundTransparency = 1
+	topStack.AnchorPoint = Vector2.new(0.5, 0)
+	topStack.AutomaticSize = Enum.AutomaticSize.XY
+	topStack.Size = UDim2.fromOffset(0, 0)
+	topStack.ZIndex = 14
+	topStack.Parent = revealTop
+	local topList = Instance.new("UIListLayout")
+	topList.FillDirection = Enum.FillDirection.Vertical
+	topList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	topList.SortOrder = Enum.SortOrder.LayoutOrder
+	topList.Padding = UDim.new(0, 2)
+	topList.Parent = topStack
+	local revealRarity = revealLabel(0, 64, 6, true)
 	revealRarity.Visible = false
+	revealRarity.Parent.Parent = topStack
+	revealOdds.Parent.Parent = topStack
 	-- Money per second ("$7.5K/s"), popped in under the name with the reveal.
-	local revealMoney = revealLabel(3, 36, 4)
+	local revealMoney = revealLabel(5, 36, 4)
 	revealMoney.Visible = false
 	local revealNameScale = Instance.new("UIScale")
 	revealNameScale.Parent = revealName
@@ -1635,7 +1726,7 @@ function Local.Start()
 	revealMoneyScale.Parent = revealMoney
 
 	-- "Tap to continue" under everything once the catch is revealed; a tap ends the reveal.
-	local revealContinue = revealLabel(4, 22, 2.5)
+	local revealContinue = revealLabel(6, 22, 2.5)
 	revealContinue.Text = "Tap to continue"
 	revealContinue.Visible = false
 
@@ -1690,7 +1781,6 @@ function Local.Start()
 	-- the card slams in, a band of light bursts out behind it, the screen flashes the
 	-- rarity colour and the camera takes a hit. All of it scales with the rarity tier.
 	------------------------------------------------------------------------
-	local RARITY_NAMES = { [1] = "UNCOMMON", [2] = "RARE!", [3] = "EPIC!", [4] = "LEGENDARY!", [5] = "MYTHIC!", [6] = "GODLY!!!" }
 	local REVEAL_SLAM = TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 	local REVEAL_RARITY_POP = TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 
@@ -1708,14 +1798,14 @@ function Local.Start()
 	local revealShine = Instance.new("Frame")
 	revealShine.Name = "RevealShine"
 	revealShine.AnchorPoint = Vector2.new(0.5, 0.5)
-	revealShine.Position = UDim2.fromOffset(0, -62)
+	revealShine.Position = UDim2.fromOffset(0, 108) -- behind the odds, under the rarity word
 	revealShine.Size = UDim2.fromOffset(0, 0)
 	revealShine.BackgroundColor3 = Color3.new(1, 1, 1)
 	revealShine.BackgroundTransparency = 1
 	revealShine.BorderSizePixel = 0
 	revealShine.Visible = false
 	revealShine.ZIndex = 13 -- behind the card (14)
-	revealShine.Parent = revealHolder
+	revealShine.Parent = revealTop
 	local revealShineCorner = Instance.new("UICorner")
 	revealShineCorner.CornerRadius = UDim.new(1, 0)
 	revealShineCorner.Parent = revealShine
@@ -1747,22 +1837,37 @@ function Local.Start()
 		tween:Play()
 	end
 
-	local function burstShine(color: Color3, tier: number)
-		revealShine.BackgroundColor3 = color
-		revealShine.Size = UDim2.fromOffset(240, 40)
-		revealShine.BackgroundTransparency = 0.15
-		revealShine.Visible = true
+	-- `frame`: which band (default the one behind the odds at the top).
+	local function burstShine(color: Color3, tier: number, frame: Frame?)
+		local shine = frame or revealShine
+		shine.BackgroundColor3 = color
+		shine.Size = UDim2.fromOffset(240, 40)
+		shine.BackgroundTransparency = 0.15
+		shine.Visible = true
 		local duration = 0.55 + 0.1 * tier
-		local tween = TweenService:Create(revealShine, TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+		local tween = TweenService:Create(shine, TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
 			Size = UDim2.fromOffset(820 + 160 * tier, 150 + 20 * tier),
 			BackgroundTransparency = 1,
 		})
 		tween.Completed:Once(function(state)
 			if state == Enum.PlaybackState.Completed then
-				revealShine.Visible = false
+				shine.Visible = false
 			end
 		end)
 		tween:Play()
+	end
+
+	-- A second band behind the name at the bottom: every catch gets one on the slam.
+	local nameShine = revealShine:Clone()
+	nameShine.Name = "RevealNameShine"
+	nameShine.Visible = false
+	nameShine.Parent = revealHolder
+
+	local function burstNameShine(color: Color3, tier: number)
+		local fitScale = if revealFit and revealFit.Scale > 0 then revealFit.Scale else 1
+		local centre = revealName.AbsolutePosition + revealName.AbsoluteSize / 2 - revealHolder.AbsolutePosition
+		nameShine.Position = UDim2.fromOffset(centre.X / fitScale, centre.Y / fitScale)
+		burstShine(color, math.max(tier, 1), nameShine)
 	end
 
 	function punchCamera(shake: number, fovKick: number, duration: number)
@@ -1790,7 +1895,7 @@ function Local.Start()
 
 	local function applyRevealFade(alpha: number)
 		revealCard.BackgroundTransparency = REVEAL_BG + (1 - REVEAL_BG) * alpha
-		for _, label in { revealName, revealOdds, revealRarity, revealMoney, revealContinue, newBadge.Text } do
+		for _, label in { revealMutation, revealName, revealSize, revealOdds, revealRarity, revealMoney, revealContinue, newBadge.Text } do
 			label.TextTransparency = alpha
 			local outline = label:FindFirstChildOfClass("UIStroke")
 			if outline then
@@ -1803,14 +1908,13 @@ function Local.Start()
 	applyRevealFade(1)
 	revealFade.Changed:Connect(applyRevealFade)
 
-	-- This cast's count: the rungs it climbs and when (FishingRevealLadder), how far up it
-	-- is, and the highest rarity tier it has crossed so far.
-	local revealLadder = { values = { 1 }, times = { 0 }, start = 0, finish = 0, span = 0, index = 1, tier = 0 }
+	-- The reveal countdown's duration and the highest tier it has crossed.
+	local revealLadder = { finish = 0, tier = 0 }
 
 	-- Rises with the count. A huge catch rises harder, so it runs away before the slam.
 	local function revealPitch(_odds: number): number
 		local t = math.clamp((os.clock() - revealStarted) / math.max(revealLadder.finish, 0.05), 0, 1)
-		if revealTarget >= 1000 then
+		if oddsTier(revealTarget) >= 5 then
 			return 0.85 + 1.05 * t * t
 		end
 		return 0.9 + 0.6 * t
@@ -1838,15 +1942,16 @@ function Local.Start()
 	end
 
 	local function playRevealSound(odds: number)
-		local template = FISHING_SOUNDS:FindFirstChild(revealSoundName(odds))
+		local tier = oddsTier(odds)
+		local template = FISHING_SOUNDS:FindFirstChild(revealSoundName(tier))
 		if not template or not template:IsA("Sound") then
 			return
 		end
 		local sound = template:Clone()
-		if odds >= 1000000 then
+		if tier >= 6 then
 			sound.Volume = 1
 			sound.PlaybackSpeed = 0.86
-		elseif odds >= 1000 then
+		elseif tier == 5 then
 			sound.Volume = 0.9
 			sound.PlaybackSpeed = 0.94
 		end
@@ -1858,28 +1963,9 @@ function Local.Start()
 		lastRevealTick = os.clock()
 	end
 
-	local function oddsTier(odds: number): number
-		if odds >= 1000000 then
-			return 6
-		elseif odds >= 1000 then
-			return 5
-		elseif odds >= 60 then
-			return 4
-		elseif odds >= 25 then
-			return 3
-		elseif odds >= 12 then
-			return 2
-		elseif odds >= 7 then
-			return 1
-		end
-		return 0
-	end
-
 	local function revealPillColor(odds: number): Color3
-		if odds < 7 then
-			return REVEAL_PILL_BASE
-		end
-		return REVEAL_PILL_BASE:Lerp(oddsColor(odds), 0.55)
+		local tier = VariantsConfig.RevealTiers[oddsTier(odds)]
+		return if tier then REVEAL_PILL_BASE:Lerp(tier.Color, 0.55) else REVEAL_PILL_BASE
 	end
 
 	local function setRevealPill(odds: number, animate: boolean)
@@ -1897,29 +1983,322 @@ function Local.Start()
 		end
 	end
 
+	------------------------------------------------------------------------
+	-- Suspense. The count rushes up, then crawls the last stretch in a few heavy ticks with
+	-- widening gaps. The colour drains while the number
+	-- trembles. Rare and up swell a riser (Epic and up a heartbeat) into a beat of silence
+	-- just before the slam. Everything lives on `sus`, so this function stays light on locals.
+	------------------------------------------------------------------------
+	local sus: any = {
+		top = 1, rushTop = 1, rushEnd = 0, finish = 0, landAt = 0, breath = 0, goal = 0,
+		creep = {}, step = 0, tensed = false, holding = false, breathing = false,
+		riser = nil, heartbeat = nil, grade = nil, token = 0,
+		RISER_LEAD = 2.2,
+	}
+
+	function sus.play(name: string, volume: number?, speed: number?, regionEnd: number?): Sound?
+		local template = FISHING_SOUNDS:FindFirstChild(name)
+		if not template or not template:IsA("Sound") then
+			return nil
+		end
+		local sound = template:Clone()
+		if volume then
+			sound.Volume = volume
+		end
+		sound.PlaybackSpeed = speed or 1
+		if regionEnd then
+			sound.PlaybackRegionsEnabled = true
+			sound.PlaybackRegion = NumberRange.new(0, regionEnd)
+		end
+		sound.Parent = SoundService
+		sound.Ended:Once(function()
+			sound:Destroy()
+		end)
+		sound:Play()
+		return sound
+	end
+
+
+	-- Plan this cast's count: a rush to `rushTop`, then the crawl to one short of the odds.
+	function sus.build(target: number, landAt: number)
+		sus.clear()
+		local top = math.max(1, target - 1)
+		local goal = oddsTier(target)
+		local hold = math.clamp(0.35 + 0.1 * goal, 0.2, math.max(landAt * 0.25, 0.2))
+		local finish = math.max(landAt - hold, 0.4)
+		local n = if top >= 4 then math.min(2 + math.ceil(goal / 2), 5) else 0
+		local window = math.min(0.8 + 0.2 * goal, finish * 0.35)
+		local rushEnd = finish - window
+		if n == 0 or rushEnd < 0.6 then
+			n, rushEnd = 0, finish
+		end
+		sus.creep = {}
+		local rushTop = top
+		if n > 0 then
+			rushTop = math.clamp(math.floor(top ^ 0.8), 1, top - n)
+			local last = rushTop
+			for k = 1, n do
+				local value = top
+				if k < n then
+					value = math.floor(math.exp(math.log(rushTop) + (math.log(top) - math.log(rushTop)) * k / n))
+					value = math.clamp(value, last + 1, top - (n - k))
+				end
+				last = value
+				-- Gaps grow 1, 2, 3... so each tick takes longer to come than the last.
+				table.insert(sus.creep, { at = rushEnd + window * (k * (k + 1)) / (n * (n + 1)), value = value })
+			end
+		end
+		sus.top, sus.goal, sus.finish, sus.rushEnd, sus.rushTop, sus.landAt = top, goal, finish, rushEnd, rushTop, landAt
+		sus.breath = if goal >= 1 then math.min(0.2 + 0.04 * goal, hold * 0.8) else 0
+		sus.step, sus.holding, sus.breathing = 0, false, false
+	end
+
+	-- The colour drains, from the crawl to the slam (Uncommon and up). (No vignette: the user
+	-- didn't like the edges closing in.)
+	function sus.tense()
+		if sus.tensed or sus.goal < 1 then
+			return
+		end
+		sus.tensed = true
+		local span = math.max(sus.landAt - sus.breath - (os.clock() - revealStarted), 0.4)
+		local camera = workspace.CurrentCamera
+		if camera then
+			local grade = Instance.new("ColorCorrectionEffect")
+			grade.Name = "RevealTension"
+			grade.Parent = camera
+			sus.grade = grade
+			TweenService:Create(grade, TweenInfo.new(span, Enum.EasingStyle.Sine), {
+				Saturation = -math.min(0.22 + 0.07 * sus.goal, 0.65),
+				Contrast = 0.06 + 0.015 * sus.goal,
+			}):Play()
+		end
+	end
+
+	-- One heavy tick of the crawl: the number lurches, a low click, a nudge of the camera.
+	function sus.thud(k: number, n: number)
+		local weight = k / n
+		local side = if k % 2 == 0 then 1 else -1
+		revealOddsScale.Scale = 1.2 + 0.14 * weight + 0.02 * sus.goal
+		TweenService:Create(revealOddsScale, TweenInfo.new(0.34, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 + 0.03 * weight }):Play()
+		revealOdds.Rotation = side * (3 + 3 * weight + 0.6 * sus.goal)
+		TweenService:Create(revealOdds, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Rotation = 0 }):Play()
+		sus.play("LuckTick", 0.5 + 0.3 * weight, 0.8 - 0.14 * weight)
+		sus.play("LuckPulse", 0.16 + 0.1 * weight, 0.6 + 0.04 * sus.goal, 0.12)
+		punchCamera(0.03 + 0.015 * sus.goal + 0.03 * weight, 0, 0.18)
+	end
+
+	-- Starts partway in, so the swell's hard end meets the breath before the slam.
+	function sus.startSwell(remaining: number)
+		local template = FISHING_SOUNDS:FindFirstChild("RevealRiser")
+		sus.riser = false
+		if template and template:IsA("Sound") then
+			local length = if template.TimeLength > 0 then template.TimeLength else 4.13
+			local sound = template:Clone()
+			sound.Volume = template.Volume * (0.6 + 0.12 * sus.goal)
+			sound.Parent = SoundService
+			sound.TimePosition = math.max(length - remaining, 0)
+			sound:Play()
+			sound.TimePosition = math.max(length - remaining, 0)
+			sound.Ended:Once(function()
+				sound:Destroy()
+			end)
+			sus.riser = sound
+		end
+		sus.heartbeat = false
+		if sus.goal >= 3 then
+			local beat = sus.play("RevealHeartbeat", nil, 1 + 0.12 * (sus.goal - 3))
+			if beat then
+				beat.Volume *= 0.75 + 0.1 * (sus.goal - 3)
+				sus.heartbeat = beat
+			end
+		end
+	end
+
+	function sus.stopSwell(fade: number)
+		for _, key in { "riser", "heartbeat" } do
+			local sound = sus[key]
+			sus[key] = nil
+			if sound then
+				TweenService:Create(sound, TweenInfo.new(fade), { Volume = 0 }):Play()
+				task.delay(fade + 0.05, function()
+					sound:Destroy()
+				end)
+			end
+		end
+	end
+
+	-- Every frame of the count: the swell, the hold's tremble, and the breath.
+	function sus.frame(elapsed: number)
+		local breathAt = sus.landAt - sus.breath
+		if sus.riser == nil and sus.goal >= 2 and elapsed >= breathAt - sus.RISER_LEAD and elapsed < breathAt then
+			sus.startSwell(breathAt - elapsed)
+		end
+		if elapsed < sus.finish then
+			return
+		end
+		if not sus.holding then
+			sus.holding = true
+			sus.tense()
+			TweenService:Create(revealOddsScale, TweenInfo.new(math.max(breathAt - elapsed, 0.1), Enum.EasingStyle.Linear), {
+				Scale = 1.06 + 0.015 * sus.goal,
+			}):Play()
+		end
+		if sus.breath > 0 and elapsed >= breathAt then
+			if not sus.breathing then
+				-- Dead still and silent; the number draws in.
+				sus.breathing = true
+				sus.stopSwell(0.08)
+				revealCard.Position = UDim2.fromOffset(0, 0)
+				revealOdds.Rotation = 0
+				TweenService:Create(revealOddsScale, TweenInfo.new(sus.breath, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0.9 }):Play()
+			end
+			return
+		end
+		local k = math.clamp((elapsed - sus.finish) / 0.6, 0, 1)
+		local amp = (0.6 + 0.9 * sus.goal) * k
+		local now = os.clock()
+		revealCard.Position = UDim2.fromOffset(math.noise(now * 23, 0.31) * 2 * amp, math.noise(now * 23, 7.7) * 2 * amp)
+		if elapsed - sus.finish > 0.3 then
+			revealOdds.Rotation = math.noise(now * 17, 3.3) * (0.4 + 0.8 * sus.goal) * k
+		end
+	end
+
+	-- The slam: the colour floods back past normal, then settles.
+	function sus.release()
+		sus.stopSwell(0.08)
+		revealCard.Position = UDim2.fromOffset(0, 0)
+		revealOdds.Rotation = 0
+		local grade = sus.grade
+		sus.grade, sus.tensed = nil, false
+		if grade then
+			grade.Saturation, grade.Contrast = 0.3 + 0.03 * sus.goal, 0.1
+			TweenService:Create(grade, TweenInfo.new(1.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Saturation = 0, Contrast = 0 }):Play()
+			task.delay(1.2, function()
+				grade:Destroy()
+			end)
+		end
+	end
+
+	function sus.clear()
+		sus.stopSwell(0.1)
+		sus.riser, sus.heartbeat = nil, nil
+		if sus.grade then
+			sus.grade:Destroy()
+			sus.grade = nil
+		end
+		sus.tensed, sus.holding, sus.breathing = false, false, false
+		revealCard.Position = UDim2.fromOffset(0, 0)
+		revealOdds.Rotation = 0
+	end
+
+	-- The old rarity word is knocked off the card: it flies up and away, spinning and fading.
+	function sus.knock(text: string, color: Color3, side: number)
+		local size = revealRarity.AbsoluteSize
+		if size.Y < 1 or text == "" then
+			return
+		end
+		local k = size.Y / (revealRarity.TextSize + 8)
+		local centre = revealRarity.AbsolutePosition + size / 2 - gui.AbsolutePosition
+		local ghost = Instance.new("TextLabel")
+		ghost.Name = "RarityGhost"
+		ghost.AnchorPoint = Vector2.new(0.5, 0.5)
+		ghost.Position = UDim2.fromOffset(centre.X, centre.Y)
+		ghost.Size = UDim2.fromOffset(size.X, size.Y)
+		ghost.BackgroundTransparency = 1
+		ghost.Font = revealRarity.Font
+		ghost.TextSize = revealRarity.TextSize * k
+		ghost.TextColor3 = color
+		ghost.Text = text
+		ghost.Rotation = revealRarity.Rotation
+		ghost.ZIndex = 16
+		local stroke = Instance.new("UIStroke")
+		stroke.Thickness = 4 * k
+		stroke.Parent = ghost
+		ghost.Parent = gui
+		local info = TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		TweenService:Create(ghost, info, {
+			Position = UDim2.fromOffset(centre.X - side * 70 * k, centre.Y - 54 * k),
+			Rotation = -side * 32,
+			TextSize = revealRarity.TextSize * k * 0.6,
+			TextTransparency = 1,
+		}):Play()
+		TweenService:Create(stroke, info, { Transparency = 1 }):Play()
+		task.delay(0.55, function()
+			ghost:Destroy()
+		end)
+	end
+
+	-- A rarity upgrade. The old word is knocked away, and the new one swings in from huge,
+	-- squashes past its size, and wobbles to rest, white first and then its colour. Mid-count
+	-- (`final` false) the odds lurch, the card hops, and the screen flashes. Each tier hits
+	-- harder than the last. On the slam (`final`), slamReveal does the hit itself.
+	function sus.upgrade(tier: number, color: Color3, final: boolean, odds: number)
+		sus.token += 1
+		local token = sus.token
+		local side = if tier % 2 == 0 then 1 else -1
+		local word = VariantsConfig.RevealTiers[tier].Label
+		if revealRarity.Visible and revealRarity.Text ~= word then
+			sus.knock(revealRarity.Text, revealRarity.TextColor3, side)
+		end
+		revealRarity.Text = word
+		revealRarity.Visible = true
+		revealOdds.Visible = true
+		revealRarity.TextColor3 = Color3.new(1, 1, 1)
+		TweenService:Create(revealRarity, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextColor3 = color }):Play()
+		revealRarityScale.Scale = (if final then 3 else 2.3) + 0.22 * tier
+		TweenService:Create(revealRarityScale, TweenInfo.new(0.42 + 0.03 * tier, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+		local swing = if final then 24 + 2 * tier else 14 + 3 * tier
+		revealRarity.Rotation = -side * swing
+		TweenService:Create(revealRarity, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Rotation = side * 7 }):Play()
+		task.delay(0.22, function()
+			if sus.token == token then
+				TweenService:Create(revealRarity, TweenInfo.new(0.14, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Rotation = -side * 3 }):Play()
+			end
+		end)
+		task.delay(0.36, function()
+			if sus.token == token then
+				TweenService:Create(revealRarity, TweenInfo.new(0.18, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { Rotation = 0 }):Play()
+			end
+		end)
+		if final then
+			return
+		end
+		local jolt = TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		revealOddsScale.Scale = 1.4 + 0.07 * tier
+		TweenService:Create(revealOddsScale, jolt, { Scale = 1 }):Play()
+		revealOdds.Rotation = side * (7 + 2 * tier)
+		TweenService:Create(revealOdds, jolt, { Rotation = 0 }):Play()
+		revealCard.Position = UDim2.fromOffset(side * (6 + 3 * tier), -(10 + 4 * tier))
+		TweenService:Create(revealCard, TweenInfo.new(0.36, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Position = UDim2.fromOffset(0, 0) }):Play()
+		setRevealPill(odds, true)
+		flashScreen(color, 0.14 + 0.05 * tier, 0.32 + 0.04 * tier)
+		if tier >= 3 then
+			burstShine(color, tier - 2)
+		end
+		punchCamera(0.06 + 0.04 * tier, 0, 0.24 + 0.03 * tier)
+		sus.play("LuckPulse", 0.3 + 0.06 * tier, 0.95 + 0.12 * tier)
+		if tier >= 2 then
+			sus.play("RevealSparkle", math.min(0.25 + 0.07 * tier, 0.75), 0.85 + 0.09 * tier)
+		end
+		if tier >= 4 then
+			sus.play("RevealWhoosh", 0.3 + 0.05 * tier, 0.8 + 0.06 * tier)
+		end
+	end
+
 	-- The odds have landed: slam the card in and hit the screen, harder for rarer catches.
 	local function slamReveal(color: Color3, tier: number)
 		revealPulseToken += 1
 		local token = revealPulseToken
 		revealPulsing = true
-		revealOdds.TextColor3 = color
 
-		local rarity = RARITY_NAMES[tier]
-		if rarity then
-			revealRarity.Text = rarity
-			revealRarity.TextColor3 = color
-			revealRarity.Visible = true
-			revealRarityScale.Scale = 0.2
-			TweenService:Create(revealRarityScale, REVEAL_RARITY_POP, { Scale = 1 }):Play()
+		if tier > 0 then
+			sus.upgrade(tier, color, true, revealTarget)
 		end
 
 		revealScale.Scale = if tier >= 5 then 1.9 + 0.16 * (tier - 4) else 1.4 + 0.12 * tier
-		if tier >= 5 then
-			revealOddsScale.Scale = 1.55
-			TweenService:Create(revealOddsScale, REVEAL_SLAM, { Scale = 1.18 }):Play()
-		else
-			revealOddsScale.Scale = 1
-		end
+		-- Out of the breath's draw-in, the number punches out past its size.
+		revealOddsScale.Scale = if tier >= 5 then 1.55 else 1.3 + 0.05 * tier
+		TweenService:Create(revealOddsScale, REVEAL_SLAM, { Scale = if tier >= 5 then 1.18 else 1 }):Play()
 		local slam = TweenService:Create(revealScale, REVEAL_SLAM, { Scale = 1 })
 		slam.Completed:Once(function(state)
 			if token == revealPulseToken and state == Enum.PlaybackState.Completed then
@@ -1928,10 +2307,13 @@ function Local.Start()
 		end)
 		slam:Play()
 
-		burstShine(color, tier)
-		local strength = math.min(0.5 + 0.08 * tier, 0.8)
+		if tier > 0 then
+			burstShine(color, tier)
+		end
+		burstNameShine(color, tier)
+		local strength = math.min(0.6 + 0.08 * tier, 0.85)
 		local flashTime = 0.55 + 0.1 * tier
-		local shake = 0.08 + 0.06 * tier
+		local shake = 0.14 + 0.07 * tier
 		local fovKick = 0 -- the reveal shakes the camera but doesn't zoom it
 		local punchTime = 0.35 + 0.08 * tier
 		if tier >= 6 then
@@ -1944,6 +2326,11 @@ function Local.Start()
 	end
 
 	local revealRealName = "" -- shown only once the catch is revealed
+	local revealKey = "" -- the variant key: its mutation / size lines land with the reveal
+	local revealMutationScale = Instance.new("UIScale")
+	revealMutationScale.Parent = revealMutation
+	local revealSizeScale = Instance.new("UIScale")
+	revealSizeScale.Parent = revealSize
 
 	------------------------------------------------------------------------
 	-- Spelled-out name: starts as one blank per letter, and letters fill in one at a
@@ -1958,16 +2345,23 @@ function Local.Start()
 	local nameShown: { boolean } = {}
 	local nameSchedule: { { at: number, index: number } } = {} -- letters still to show, in order
 
+	-- While it's being spelled the characters are spaced out ("_ _ _ _ T   S _ _ L") so each
+	-- blank reads as one letter (runs of "_" otherwise join into a single bar); once every
+	-- letter is in, it's the plain name.
 	local function renderName()
 		local parts = table.create(#nameChars)
+		local complete = true
 		for i, char in nameChars do
 			if char == " " then
-				parts[i] = "  "
+				parts[i] = " "
+			elseif nameShown[i] then
+				parts[i] = char
 			else
-				parts[i] = if nameShown[i] then char else NAME_BLANK
+				parts[i] = NAME_BLANK
+				complete = false
 			end
 		end
-		revealName.Text = table.concat(parts)
+		revealName.Text = if complete then table.concat(parts) else (table.concat(parts, " "):gsub("   ", "     "))
 	end
 
 	-- A short click for each letter, from the start of the pulse chime, rising as the name fills.
@@ -2038,20 +2432,23 @@ function Local.Start()
 		revealName.TextColor3 = color
 	end
 
-	-- "$7.5K/s": K / M / B with one decimal, dropping a trailing ".0".
+	-- "$7.5K/s": NumberFormat suffixes (K .. Spd) with one decimal, dropping a trailing ".0".
 	local function formatMoney(amount: number): string
-		local units = { { 1e9, "B" }, { 1e6, "M" }, { 1e3, "K" } }
-		for _, unit in units do
-			if amount >= unit[1] then
-				local text = string.format("%.1f", math.floor(amount / unit[1] * 10) / 10):gsub("%.0$", "")
-				return `${text}{unit[2]}/s`
-			end
+		if amount >= 1000 then
+			local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
+			return `${NumberFormat.Abbreviate(amount)}/s`
 		end
 		local text = string.format("%.1f", amount):gsub("%.0$", "")
 		return `${text}/s`
 	end
 
 	local revealMoneyAmount = 0
+	-- Landing: the name stamps first, then the lines under it pop in one by one.
+	local NAME_STAMP = TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	local CASCADE_POP = TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	local CASCADE_START = 0.16
+	local CASCADE_GAP = 0.11
+	local REVEAL_MONEY_COLOR = Color3.fromRGB(120, 255, 150) -- income green, apart from the rarity-coloured lines
 	local revealIsNew = false
 	local revealLandedAt = 0
 
@@ -2148,10 +2545,6 @@ function Local.Start()
 		local changed = odds ~= revealShownOdds
 		revealShownOdds = odds
 		revealOdds.Text = formatOdds(odds)
-		if not revealPulsing then
-			-- White until the count crosses Uncommon, then the colour of the tier it's in.
-			revealOdds.TextColor3 = if revealLadder.tier > 0 then oddsColor(odds) else REVEAL_COUNT_COLOR
-		end
 		if changed and revealShown and not silent then
 			playRevealTick(odds)
 		end
@@ -2166,6 +2559,7 @@ function Local.Start()
 		revealLanded = true
 		revealPulseToken += 1
 		revealPulsing = false
+		sus.clear()
 		if revealFadeTween then
 			revealFadeTween:Cancel()
 		end
@@ -2174,6 +2568,8 @@ function Local.Start()
 			revealFade.Value = 1
 			applyRevealFade(1)
 			revealCard.Visible = false
+			revealRarity.Visible = false
+			revealOdds.Visible = false
 			newBadge.Visible = false
 			revealShine.Visible = false
 			revealFlash.Visible = false
@@ -2192,15 +2588,19 @@ function Local.Start()
 
 	-- `landAt`: seconds from now until the catch lands (breaks the surface, or for a crane or
 	-- helicopter is fully raised). The count climbs its ladder to end just before then.
-	-- `hideName`: machine hauls keep the name hidden until the catch lands.
+	-- `hideName`: no longer used (the name is always spelled out); kept for callers.
 	function beginReveal(creatureName: string, landAt: number, hideName: boolean?)
 		revealCard:SetAttribute("Climb", landAt)
-		local ladder = FishingCreatures.RevealLadder(creatureName, landAt)
-		revealLadder.values, revealLadder.times = ladder.values, ladder.times
-		revealLadder.start, revealLadder.finish, revealLadder.span = ladder.start, ladder.finish, ladder.span
-		revealLadder.index, revealLadder.tier = 1, 0
-		revealTarget = math.max(1, FishingCreatures.Odds(creatureName))
-		revealRealName = string.upper(prettyName(creatureName))
+		revealLadder.tier = 0
+		revealTarget = FishingCreatures.RevealOdds(creatureName)
+		sus.build(revealTarget, landAt)
+		revealLadder.finish = sus.finish -- the name fills in by the end of the crawl
+		revealRarity.Rotation = 0
+		revealRarityScale.Scale = 1
+		revealRealName = string.upper(FishingCreatures.BaseName(creatureName))
+		revealKey = creatureName
+		revealMutation.Visible = false
+		revealSize.Visible = false
 		revealMoneyAmount = FishingCreatures.MoneyPerSecond(creatureName)
 		revealMoney.Visible = false
 		revealIsNew = isFirstCatch(creatureName)
@@ -2208,8 +2608,9 @@ function Local.Start()
 		revealContinue.Visible = false
 		revealSkip = false
 		revealNameScale.Scale = 1
-		-- Helicopter or crane: only the counter until the creature is fully lifted.
-		revealName.Visible = not hideName
+		-- Spelled out letter by letter on every haul (machine hauls included).
+		revealName.Visible = true
+		revealOdds.Visible = false
 		setupName(revealRealName)
 		revealStarted = os.clock()
 		revealShownOdds = 0
@@ -2241,44 +2642,37 @@ function Local.Start()
 		if revealName.Visible then
 			updateName(elapsed)
 		end
-		-- Climbs every frame from 1 toward the real odds, slow at first and rushing at the
-		-- end. It stops one short of the answer; landReveal shows that.
+		-- Rushes from 1 (slow at first, then faster and faster), then crawls the last stretch
+		-- in heavy ticks (sus.build). It stops one short of the answer; landReveal shows that.
 		local ladder = revealLadder
-		local top = math.max(1, revealTarget - 1)
-		local finish = math.max(ladder.finish, 0.05)
-		local t = math.clamp(elapsed / finish, 0, 1)
-		local odds = if top <= 1 then 1 else math.clamp(math.floor(top ^ t + 1e-4), 1, top)
+		local odds = sus.rushTop
+		if elapsed < sus.rushEnd then
+			local t = math.clamp(elapsed / math.max(sus.rushEnd, 0.05), 0, 1)
+			odds = if sus.rushTop <= 1 then 1 else math.clamp(math.floor(sus.rushTop ^ t + 1e-4), 1, sus.rushTop)
+		elseif #sus.creep > 0 then
+			sus.tense()
+			local reached = 0
+			for k, step in sus.creep do
+				if elapsed >= step.at then
+					odds, reached = step.value, k
+				end
+			end
+			if reached > sus.step then
+				sus.step = reached
+				sus.thud(reached, #sus.creep)
+			end
+		end
+		sus.frame(elapsed)
 		if odds == revealShownOdds then
 			return
 		end
 		local tier = oddsTier(odds)
 		if tier > ladder.tier then
-			-- Crossed into a new tier mid-count: its word and colour pop in above the odds,
-			-- with a chime, a light flash and a nudge of the camera, each a little bigger.
+			-- Crossed into a new tier mid-count: the rarity upgrades (sus.upgrade).
 			ladder.tier = tier
-			local color = oddsColor(odds)
-			revealRarity.Text = RARITY_NAMES[tier] or ""
-			revealRarity.TextColor3 = color
-			revealRarity.Visible = true
-			revealRarityScale.Scale = 1.7
-			TweenService:Create(revealRarityScale, REVEAL_RARITY_POP, { Scale = 1 }):Play()
-			revealOddsScale.Scale = 1.25
-			TweenService:Create(revealOddsScale, REVEAL_RARITY_POP, { Scale = 1 }):Play()
-			setRevealPill(odds, true)
-			flashScreen(color, 0.1 + 0.035 * tier, 0.3)
-			punchCamera(0.04 + 0.03 * tier, 0, 0.22 + 0.03 * tier)
-			local pulse = FISHING_SOUNDS:FindFirstChild("LuckPulse")
-			if pulse and pulse:IsA("Sound") then
-				local sound = pulse:Clone()
-				sound.PlaybackSpeed = 0.95 + 0.12 * tier
-				sound.Parent = SoundService
-				sound.Ended:Once(function()
-					sound:Destroy()
-				end)
-				sound:Play()
-			end
+			sus.upgrade(tier, oddsColor(odds), false, odds)
 		end
-		writeReveal(odds)
+		writeReveal(odds, elapsed >= sus.rushEnd and #sus.creep > 0) -- the crawl plays its own thud
 	end
 
 	-- The catch is shown: land on the real odds and name, with the full hit. Once per cast.
@@ -2287,20 +2681,48 @@ function Local.Start()
 			return
 		end
 		revealLanded = true
+		sus.release()
 		revealShownOdds = revealTarget
 		revealOdds.Text = formatOdds(revealTarget)
+		revealOdds.Visible = revealTarget > 1
 		local color = oddsColor(revealTarget)
+		local tier = oddsTier(revealTarget)
+		-- The name stamps down from huge, white, and floods into its rarity colour.
 		revealName.Visible = true
 		finishName(color)
+		revealName.TextColor3 = Color3.new(1, 1, 1)
+		TweenService:Create(revealName, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextColor3 = color }):Play()
+		revealNameScale.Scale = 2.4 + 0.15 * tier
+		TweenService:Create(revealNameScale, NAME_STAMP, { Scale = 1 }):Play()
+		-- Then mutation, size and money pop in one after another, each with a tick.
+		VariantLabels.PaintMutation(revealMutation, revealKey, true)
+		VariantLabels.PaintSize(revealSize, revealKey, true)
 		if revealMoneyAmount > 0 then
 			revealMoney.Text = formatMoney(revealMoneyAmount)
-			revealMoney.TextColor3 = color
+			revealMoney.TextColor3 = REVEAL_MONEY_COLOR
 			revealMoney.Visible = true
-			revealMoneyScale.Scale = 0.2
-			TweenService:Create(revealMoneyScale, REVEAL_RARITY_POP, { Scale = 1 }):Play()
 		end
-		slamReveal(color, oddsTier(revealTarget))
-		revealLandedAt = os.clock()
+		local cascade = {}
+		for _, pair in { { revealMutation, revealMutationScale }, { revealSize, revealSizeScale }, { revealMoney, revealMoneyScale } } do
+			if pair[1].Visible then
+				pair[2].Scale = 0
+				table.insert(cascade, pair[2])
+			end
+		end
+		slamReveal(color, tier)
+		local landedAt = os.clock()
+		revealLandedAt = landedAt
+		for i, scale in cascade do
+			task.delay(CASCADE_START + CASCADE_GAP * (i - 1), function()
+				if not revealShown or revealLandedAt ~= landedAt then
+					scale.Scale = 1 -- the reveal moved on: never leave a line shrunk away
+					return
+				end
+				TweenService:Create(scale, CASCADE_POP, { Scale = 1 }):Play()
+				sus.play("LuckPulse", 0.4, 1.15 + 0.12 * i, 0.12)
+			end)
+		end
+		-- (revealLandedAt was set with the cascade above)
 		if revealIsNew then
 			popNewBadge()
 		end
@@ -2316,14 +2738,33 @@ function Local.Start()
 	-- through its eyes; it bites, and we cut back to the bank as the player hauls it out
 	-- on the rod. Yields; every wait re-checks the cast is still current.
 	local function playCatch(id: number, thisCaster, target: Vector3)
-		-- The equipped bait (mirrored on the character by the Baits service) sets the luck.
-		local character = Players.LocalPlayer.Character
-		local luck = BaitsConfig.LuckOf(character and character:GetAttribute("Bait"))
-		local creature = if selectedCatch and FishingCreatures.Exists(selectedCatch) then selectedCatch else FishingCreatures.Pick(luck, thisCaster.castStage)
-		-- The server's mutation + size roll for this catch (sent when the cast was accepted)
-		-- makes it a variant key: the reveal, the hooked creature and the haul all show it.
-		if creature then
-			creature = FishingCreatures.WithTraits(creature, thisCaster.pendingTraits)
+		-- What bites was picked by the server when the cast went out (FishingServer: stage, depth,
+		-- bait, repeat penalty and the free repeat upgrade), sent with its mutation + size as a
+		-- variant key; the reveal, the hooked creature and the haul all show it. An admin's catch
+		-- picker choice replaces the animal (the server accepts that from admins only).
+		local waitedFrom = os.clock()
+		while not thisCaster.pendingTraits and os.clock() - waitedFrom < 3 and id == castId do
+			task.wait()
+		end
+		local rolled = thisCaster.pendingTraits
+		local creature = if selectedCatch and FishingCreatures.Exists(selectedCatch) and rolled
+			then FishingCreatures.WithTraits(selectedCatch, rolled)
+			elseif rolled and typeof(rolled.catch) == "string" then rolled.catch
+			else nil
+		-- Admin mutation / size overrides replace the rolled traits (server accepts admin keys).
+		if creature and rolled and (selectedMutation or selectedSize) then
+			local base = string.split(creature, "|")[1]
+			local sizeId = selectedSize or rolled.size
+			local sizeMultiplier = rolled.sizeMultiplier
+			if selectedSize then
+				local entry = VariantsConfig.SizeById[selectedSize]
+				sizeMultiplier = if entry then entry.Multiplier else sizeMultiplier
+			end
+			creature = FishingCreatures.WithTraits(base, {
+				mutation = selectedMutation or rolled.mutation,
+				size = sizeId,
+				sizeMultiplier = sizeMultiplier,
+			})
 		end
 		if not creature or id ~= castId or not cinematic or thisCaster.state ~= "fishing" then
 			endCinematic(id)
@@ -2443,35 +2884,29 @@ function Local.Start()
 	end
 
 	-- distance: studs the throw flies (base power + meter bonus, from FishingPower).
-	local function castRod(_bonus: number?, _rating: any?, distance: number?)
+	local function castRod(result)
 		if casting then
 			return
 		end
 		local character, humanoid, root = getCharacterParts()
 		if not character then
-			return
-		end
-		local zone = FishingZones.GetZoneAt(root.Position)
-		if not zone then
+			setBars(false)
 			return
 		end
 
-		castId += 1
 		local id = castId
 		casting = true
+		-- Hides other players on this client at once (Controllers/CastHiding).
+		player:SetAttribute("CastingHere", true)
 		humanoid:UnequipTools()
 		BackpackGate.Hide("fishing")
 		setBars(true)
 
-		-- Wherever they clicked, stand in the middle of the zone on the edge facing the water.
-		distance = math.max(1, if typeof(distance) == "number" then distance else 1)
-		local hip = humanoid.HipHeight + root.Size.Y / 2
-		local frame = FishingZones.GetCastStand(zone, hip)
+		local frame, target = result.stand, result.target
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
 		root.CFrame = frame
 		lockMovement(humanoid, true)
-		local target = FishingZones.GetCastTarget(zone, root.Position, { character }, distance)
 		preloadRoute(id, root.Position, target) -- load the route from here outward, ahead of the bobber
 		beginLuck(root.Position)
 
@@ -2482,9 +2917,9 @@ function Local.Start()
 		end
 		local thisCaster = caster
 		-- Only creatures from the stage the bobber lands in can bite.
-		thisCaster.castStage = FishingCreatures.StageAt(distance)
+		thisCaster.castStage = result.stage
+		thisCaster.pendingTraits = result
 		local clickTime = os.clock()
-		castRemote:FireServer("Cast", target)
 		thisCaster:cast(target, {
 			onPhase = function(phase)
 				if id ~= castId or not cinematic then
@@ -2532,13 +2967,29 @@ function Local.Start()
 	-- Power meter: plants the player on the zone; a tap rates the throw (letterbox bars
 	-- slide in with the hit) and then casts (base power + the meter's bonus = distance).
 	local powerMeter = require(Scripts:WaitForChild("FishingPower")).new({
-		onThrow = castRod,
+		onThrow = function()
+			castId += 1
+			local requestId = castId
+			pendingCastId = requestId
+			castRemote:FireServer("Cast", requestId)
+			task.delay(5, function()
+				if pendingCastId == requestId then
+					pendingCastId = nil
+					setBars(false)
+				end
+			end)
+		end,
 		lockMovement = lockMovement,
 		onReveal = function(power: number)
 			setBars(true)
 			-- The power bar is done: from here a death / reset still gets the catch (the cast
 			-- itself is only sent once the rating has shown).
 			castRemote:FireServer("Tap", power)
+		end,
+		onPlanted = function(planted: boolean)
+			-- The meter is up: other players are hidden from here (Controllers/CastHiding).
+			player:SetAttribute("PlantedHere", if planted then true else nil)
+			castRemote:FireServer("Plant", planted)
 		end,
 	})
 
@@ -2588,13 +3039,10 @@ function Local.Start()
 		end
 	end
 
-	-- Prefer saved setting once Data is ready (skip if the player already toggled).
+	-- Apply the saved music preference once Data is ready.
 	task.spawn(function()
 		local Data = require(ReplicatedStorage:WaitForChild("Data"))
 		while picker.Parent do
-			if picker:GetAttribute("MusicPrefTouched") == true then
-				break
-			end
 			local value = Data.client.musicEnabled()
 			if typeof(value) == "boolean" then
 				picker:SetAttribute("MusicEnabled", value)
@@ -2609,7 +3057,9 @@ function Local.Start()
 		updateReveal() -- keeps counting through the bite and the cut to the bank
 		local character, humanoid, root = getCharacterParts()
 		local zone = character and FishingZones.GetZoneAt(root.Position)
-		powerMeter:hold(zone, humanoid, root, casting)
+		if not pendingCastId then
+			powerMeter:hold(zone, humanoid, root, casting)
+		end
 		local musicAllowed = picker:GetAttribute("MusicEnabled") ~= false
 		setMusic(musicAllowed and not casting and powerMeter.shown ~= true)
 		local adminOpen = picker:GetAttribute("Open") == true
@@ -2618,13 +3068,15 @@ function Local.Start()
 			picker.Visible = false
 			if adminIcon then
 				adminIcon:deselect()
-				adminIcon:setLabel("Admin")
 			end
 		else
 			picker.Visible = adminOpen
 		end
 		if adminIcon then
-			adminIcon:setEnabled(not casting)
+			local enabled = showAdminButton and not casting
+			if adminIcon.isEnabled ~= enabled then
+				adminIcon:setEnabled(enabled)
+			end
 		end
 
 		-- The stage bar follows the bobber from the release until the swimming POV.
@@ -2652,6 +3104,7 @@ function Local.Start()
 
 	local function onCharacterAdded(character: Model)
 		castId += 1
+		pendingCastId = nil
 		clearUnderwater()
 		if cinematic then
 			cinematic:Stop()
@@ -2661,6 +3114,7 @@ function Local.Start()
 			caster:destroy()
 		end
 		casting = false
+		player:SetAttribute("CastingHere", nil)
 		stageFollow = false
 		hideStage()
 		hideReveal()
@@ -2676,43 +3130,17 @@ function Local.Start()
 		onCharacterAdded(player.Character)
 	end
 
-	------------------------------------------------------------------------
-	-- Other players' casts (no camera, just the animation)
-	------------------------------------------------------------------------
-	local others = {} -- [character] = FishingCast
-
+	-- The server returns the cast's landing point and selected catch together.
 	castRemote.OnClientEvent:Connect(function(action: string, castingPlayer: Player, data: any)
-		if action == "Traits" then
-			-- Our own next catch's mutation + size (see FishingServer); kept on the caster.
-			if castingPlayer == player and caster and typeof(data) == "table" then
-				caster.pendingTraits = data
-			end
+		if castingPlayer ~= player or not pendingCastId then
 			return
 		end
-		if castingPlayer == player then
-			return
-		end
-		local character = castingPlayer and castingPlayer.Character
-		if not character then
-			return
-		end
-		local other = others[character]
-		if not other then
-			other = FishingCast.new(character)
-			others[character] = other
-			character.AncestryChanged:Connect(function()
-				if not character:IsDescendantOf(game) then
-					other:destroy()
-					others[character] = nil
-				end
-			end)
-		end
-		if action == "Cast" and typeof(data) == "Vector3" then
-			other:cast(data)
-		elseif action == "Catch" and typeof(data) == "string" and FishingCreatures.Exists(data) then
-			other:catch(data)
-		elseif action == "Reel" then
-			other:reel()
+		if action == "CastAccepted" and typeof(data) == "table" and data.requestId == pendingCastId then
+			pendingCastId = nil
+			castRod(data)
+		elseif action == "CastRejected" and data == pendingCastId then
+			pendingCastId = nil
+			setBars(false)
 		end
 	end)
 

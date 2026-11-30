@@ -17,6 +17,7 @@
 
 local Local = {}
 local Shared = {}
+local TutorialGate = require(game:GetService("ReplicatedStorage"):WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -28,6 +29,8 @@ local TrainingZonesConfig = require(ReplicatedStorage:WaitForChild("Configs"):Wa
 
 local TARGET_ATTRIBUTE = "PadTarget"
 local SESSION_ATTRIBUTE = "PadSession"
+local BONUS_UNTIL_ATTRIBUTE = "PadBonusUntil"
+local BONUS_EFFECT_DURATION = 0.75
 local ENTER_COOLDOWN = 0.2 -- the client re-sends every 0.5s while waiting
 local ENTER_MARGIN = 3 -- slack for latency (the server sees the root a little behind the client)
 local DRIFT_LIMIT = 6 -- further than this from the stand (teleported, flung) and the pad is freed
@@ -48,6 +51,7 @@ function Local.Clear(player: Player)
 	if character then
 		character:SetAttribute(TARGET_ATTRIBUTE, nil)
 		character:SetAttribute(SESSION_ATTRIBUTE, nil)
+		character:SetAttribute(BONUS_UNTIL_ATTRIBUTE, nil)
 	end
 end
 
@@ -129,14 +133,23 @@ function Local.Bonus(player: Player)
 	local ticks = TrainingZonesConfig.BonusTicks
 	local base = TrainingZonesConfig.XpFor(entry.key:GetAttribute("ZoneTier")) * (if typeof(ticks) == "number" then ticks else 1)
 	local awarded = Leveling.AwardXp(player, base)
-	if awarded > 0 and Local.Remote then
-		Local.Remote:FireClient(player, "Bonus", awarded)
+	if awarded > 0 then
+		local character = player.Character
+		if character then
+			character:SetAttribute(BONUS_UNTIL_ATTRIBUTE, workspace:GetServerTimeNow() + BONUS_EFFECT_DURATION)
+		end
+		if Local.Remote then
+			Local.Remote:FireClient(player, "Bonus", awarded)
+		end
 	end
 end
 
 function Local.OnRequest(player: Player, action: any, pad: any, session: any)
 	if action == "Enter" then
-		Local.Enter(player, pad, session)
+		-- During the tutorial the pad is only for its training steps (the client shows the error).
+		if TutorialGate.Allowed("Training", player) then
+			Local.Enter(player, pad, session)
+		end
 	elseif action == "Leave" then
 		Local.Clear(player)
 	elseif action == "Bonus" then

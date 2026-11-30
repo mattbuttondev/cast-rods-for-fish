@@ -32,6 +32,10 @@ local CreatureIcon = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForCh
 local BackpackGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("BackpackGate"))
 local MenuMovement = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MenuMovement"))
 local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MainGuiLayout"))
+local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
+local MoneyFly = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MoneyFly"))
+local VariantLabels = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("VariantLabels"))
+local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 type Row = {
 	id: string,
@@ -106,14 +110,7 @@ function Local.Label(parent: Instance?, name: string): TextLabel?
 end
 
 function Local.FormatCash(amount: number): string
-	amount = math.max(0, amount)
-	for _, unit in { { 1e15, "Qa" }, { 1e12, "T" }, { 1e9, "B" }, { 1e6, "M" }, { 1e3, "K" } } do
-		if amount >= unit[1] then
-			local text = string.format("%.1f", math.floor(amount / unit[1] * 10) / 10):gsub("%.0$", "")
-			return `${text}{unit[2]}`
-		end
-	end
-	return `${math.floor(amount)}`
+	return `${NumberFormat.Abbreviate(math.max(0, amount))}`
 end
 
 function Local.FormatRate(amount: number): string
@@ -258,11 +255,12 @@ function Local.PaintCard(card: GuiObject, row: Row)
 	local details = Local.Find(card, "Details")
 	local mutation = details and Local.Label(details, "Mutation")
 	if mutation then
-		mutation.Visible = false
+		-- Separate lines: mutation / name / size / income; a missing mutation or size line is hidden (the list re-centres).
+		VariantLabels.PaintMutation(mutation, row.id, true)
 	end
 	local nameLabel = details and Local.Label(details, "Name")
 	if nameLabel then
-		nameLabel.Text = FishingCreatures.DisplayName(row.id)
+		nameLabel.Text = FishingCreatures.BaseName(row.id)
 		-- The name wears the rarity's colour (its authored UIGradient recoloured).
 		local gradient = nameLabel:FindFirstChildOfClass("UIGradient")
 		if gradient then
@@ -273,8 +271,7 @@ function Local.PaintCard(card: GuiObject, row: Row)
 	end
 	local sizeLabel = details and Local.Label(details, "Size")
 	if sizeLabel then
-		sizeLabel.Text = string.upper(Rarities.Name(rarity))
-		sizeLabel.TextColor3 = Rarities.Color(rarity)
+		VariantLabels.PaintSize(sizeLabel, row.id, true)
 	end
 	local income = details and Local.Label(details, "Income")
 	if income then
@@ -321,6 +318,7 @@ function Local.PaintCard(card: GuiObject, row: Row)
 	if yes and yes:IsA("GuiButton") then
 		yes.Activated:Connect(function()
 			if open and not Local.ConfirmAllOpen() then
+				MoneyFly.ExpectFrom(yes)
 				sellRemote:FireServer("One", row.id)
 			end
 		end)
@@ -581,6 +579,11 @@ function Local.PointerOverList(): boolean
 		and pointer.Y <= position.Y + size.Y
 end
 
+-- A cast starting closes this menu (MainGuiLayout.CloseMenus).
+MainGuiLayout.OnCloseMenus(function()
+	Local.Close()
+end)
+
 function Shared.OnStart()
 	local player = Players.LocalPlayer
 	local playerGui = player:WaitForChild("PlayerGui")
@@ -718,6 +721,7 @@ function Shared.OnStart()
 		end
 		confirmSell.Activated:Connect(function()
 			if open and Local.ConfirmAllOpen() and #Local.Rows() > 0 then
+				MoneyFly.ExpectFrom(confirmSell)
 				sellRemote:FireServer("All")
 			end
 			Local.SetConfirmAll(false)
@@ -735,6 +739,7 @@ function Shared.OnStart()
 		if confirmAll then
 			Local.SetConfirmAll(true)
 		else
+			MoneyFly.ExpectFrom(sellAllButton)
 			sellRemote:FireServer("All")
 		end
 	end)
@@ -777,7 +782,12 @@ function Shared.OnStart()
 				Local.Close()
 			end
 		elseif not dismissed then
-			Local.Open()
+			-- Blocked during the tutorial: one error per visit (dismissed until they step out).
+			if TutorialGate.Check("SellShop") then
+				Local.Open()
+			else
+				dismissed = true
+			end
 		end
 	end)
 end

@@ -135,7 +135,8 @@ function Local.ApplyOwnerVisuals(model: Model, player: Player)
 	local billboard = Instance.new("BillboardGui")
 	billboard.Name = Local.LabelName(model)
 	billboard.Adornee = PlotPetMotion.LabelAnchor(model)
-	billboard.AlwaysOnTop = true
+	-- Not AlwaysOnTop: players' overhead tags (AlwaysOnTop) always draw over pet labels.
+	billboard.AlwaysOnTop = false
 	billboard.LightInfluence = 0
 	billboard.MaxDistance = labelStyle.MaxDistance
 	-- No distance clamping: the label keeps its stud size at every distance.

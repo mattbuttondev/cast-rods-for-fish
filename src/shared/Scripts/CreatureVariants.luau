@@ -10,11 +10,12 @@
 	keys; FishingCreatures accepts a key wherever it takes an id and resolves the base
 	creature itself.
 
-		CreatureVariants.Roll()                 -> traits { mutation, size, sizeMultiplier }
+		CreatureVariants.Roll(random?, rolls?)  -> traits { mutation, size, sizeMultiplier }
+		                                           (rolls > 1: best mutation and best size of that many)
 		CreatureVariants.Key(id, traits)        -> key
 		CreatureVariants.Parse(key)             -> { id, mutation, size, sizeMultiplier }? (nil if malformed)
 		CreatureVariants.BaseOf(key)            -> catalog id part
-		CreatureVariants.MoneyMultiplier(key)   -> mutation + size - 1
+		CreatureVariants.MoneyMultiplier(key)   -> mutation x size ^ 1.8
 		CreatureVariants.Prefix(key)            -> "Gold BIG" ("" for plain)
 		CreatureVariants.ApplyLook(model, key, scale) -- recolour, and (scale = true) resize
 ]]
@@ -51,17 +52,57 @@ local function round2(value: number): number
 	return math.floor(value * 100 + 0.5) / 100
 end
 
--- Server only: one independent roll of each.
-function Shared.Roll(random: Random?): Traits
-	local rng = random or Random.new()
-	local mutation = pick(Config.Mutations, rng)
+local function rank(list: { any }, entry: any): number
+	return table.find(list, entry) or 0
+end
+
+local function rollSize(rng: Random): (any, number)
 	local size = pick(Config.Sizes, rng)
 	local multiplier = size.Multiplier
 	if size.OpenEnded then
-		local steps = -math.log(1 - rng:NextNumber()) * Config.InfiniteMeanSteps
+		local steps = 0
+		while Config.InfiniteBaseSteps + steps < Config.InfiniteMaxSteps and rng:NextNumber() < Config.InfiniteStepChance do
+			steps += 1
+		end
 		multiplier = math.min(round2(size.Multiplier * Config.InfiniteStep ^ steps), Config.InfiniteMax)
 	end
+	return size, multiplier
+end
+
+-- Server only: one independent roll of each. `rolls` > 1 (a rainbow worm's lucky cast) rolls
+-- the mutation and the size that many times each and keeps the best of each (the rarer
+-- mutation; the bigger size, the larger multiplier for INFINITE).
+function Shared.Roll(random: Random?, rolls: number?): Traits
+	local rng = random or Random.new()
+	local count = math.max(1, math.floor(rolls or 1))
+	local mutation = pick(Config.Mutations, rng)
+	local size, multiplier = rollSize(rng)
+	for _ = 2, count do
+		local otherMutation = pick(Config.Mutations, rng)
+		if rank(Config.Mutations, otherMutation) > rank(Config.Mutations, mutation) then
+			mutation = otherMutation
+		end
+		local otherSize, otherMultiplier = rollSize(rng)
+		if rank(Config.Sizes, otherSize) > rank(Config.Sizes, size)
+			or (otherSize == size and otherMultiplier > multiplier) then
+			size, multiplier = otherSize, otherMultiplier
+		end
+	end
 	return { mutation = mutation.Id, size = size.Id, sizeMultiplier = multiplier }
+end
+
+-- The same traits one size up (Normal -> BIG -> ... -> INFINITE; INFINITE grows x InfiniteStep).
+function Shared.SizeUp(traits: Traits): Traits
+	local size = Config.SizeById[traits.size] or Config.Sizes[1]
+	local index = rank(Config.Sizes, size)
+	local nextSize = Config.Sizes[index + 1]
+	local multiplier
+	if nextSize then
+		size, multiplier = nextSize, nextSize.Multiplier
+	else
+		multiplier = math.min(round2((tonumber(traits.sizeMultiplier) or size.Multiplier) * Config.InfiniteStep), Config.InfiniteMax)
+	end
+	return { mutation = traits.mutation, size = size.Id, sizeMultiplier = multiplier }
 end
 
 function Shared.BaseOf(key: string): string
@@ -109,7 +150,7 @@ function Shared.Parse(key: any): Variant?
 	local multiplier = size.Multiplier
 	if size.OpenEnded then
 		multiplier = tonumber(parts[4]) :: number
-		if not multiplier or multiplier ~= multiplier or multiplier < size.Multiplier or multiplier > Config.InfiniteMax then
+		if not multiplier or multiplier ~= multiplier or multiplier < size.Multiplier or multiplier > Config.InfiniteMax + 0.01 then
 			return nil
 		end
 	elseif #parts > 3 then
@@ -144,18 +185,89 @@ function Shared.SizeMultiplier(key: string): number
 	return if variant then variant.sizeMultiplier else 1
 end
 
--- How much bigger the model looks: size multiplier ^ Configs.Variants.VisualExponent.
-function Shared.VisualMultiplier(key: string): number
-	return Shared.SizeMultiplier(key) ^ Config.VisualExponent
+-- Probability of this exact result when the best of count identical rolls is kept.
+local function bestOfChance(chance: number, rarer: number, count: number): number
+	if count == 1 then
+		return chance
+	end
+	local upper = math.clamp(1 - rarer, 0, 1)
+	local lower = math.max(0, upper - chance)
+	-- Factor upper^count - lower^count to retain precision for tiny chances.
+	local factor = 0
+	for i = 0, count - 1 do
+		factor += upper ^ (count - 1 - i) * lower ^ i
+	end
+	return chance * factor
 end
 
--- Money: mutation and size add (x1.5 Gold + x1.5 BIG = x2).
+local function rarerChance(list: { any }, entry: any): number
+	local chance = 0
+	for i = rank(list, entry) + 1, #list do
+		chance += list[i].Chance / 100
+	end
+	return chance
+end
+
+function Shared.RollChance(key: string, rolls: number?): number
+	local variant = Shared.Parse(key)
+	if not variant then
+		return 0
+	end
+	local count = math.max(1, math.floor(rolls or 1))
+	local sizeChance = variant.size.Chance / 100
+	local rarerSize = rarerChance(Config.Sizes, variant.size)
+	if variant.size.OpenEnded then
+		local maxSteps = Config.InfiniteMaxSteps - Config.InfiniteBaseSteps
+		local steps = math.clamp(math.round(math.log(variant.sizeMultiplier / variant.size.Multiplier) / math.log(Config.InfiniteStep)), 0, maxSteps)
+		local rolledMultiplier = math.min(round2(variant.size.Multiplier * Config.InfiniteStep ^ steps), Config.InfiniteMax)
+		if variant.sizeMultiplier ~= tonumber(string.format("%.2f", rolledMultiplier)) then
+			return 0
+		end
+		sizeChance *= Config.InfiniteStepChance ^ steps
+		if steps < maxSteps then
+			rarerSize += sizeChance * Config.InfiniteStepChance
+			sizeChance *= 1 - Config.InfiniteStepChance
+		end
+	end
+	local mutationChance = variant.mutation.Chance / 100
+	local rarerMutation = rarerChance(Config.Mutations, variant.mutation)
+	return bestOfChance(mutationChance, rarerMutation, count) * bestOfChance(sizeChance, rarerSize, count)
+end
+
+-- How much rarer this key's mutation and size make the catch reveal's "1 in N": 1 / chance of
+-- the mutation (unless None) x 1 / chance of the size (unless Normal), so a plain catch shows
+-- its rarity's own odds. An INFINITE also counts each extra size-up (1 / InfiniteStepChance).
+function Shared.OddsMultiplier(key: string): number
+	local variant = Shared.Parse(key)
+	if not variant then
+		return 1
+	end
+	local multiplier = 1
+	if variant.mutation.Id ~= "None" then
+		multiplier *= 100 / variant.mutation.Chance
+	end
+	if variant.size.Id ~= "Normal" then
+		multiplier *= 100 / variant.size.Chance
+	end
+	if variant.size.OpenEnded then
+		local steps = math.max(0, math.round(math.log(variant.sizeMultiplier / variant.size.Multiplier) / math.log(Config.InfiniteStep)))
+		multiplier /= Config.InfiniteStepChance ^ math.min(steps, Config.InfiniteMaxSteps - Config.InfiniteBaseSteps)
+	end
+	return multiplier
+end
+
+-- How much bigger the model looks: size multiplier (up to VisualMaxMultiplier) ^ VisualExponent.
+function Shared.VisualMultiplier(key: string): number
+	return math.min(Shared.SizeMultiplier(key), Config.VisualMaxMultiplier) ^ Config.VisualExponent
+end
+
+-- Money: mutation x size ^ MoneySizeExponent (Gold BIG = x1.5 x 1.5^1.8 = x3.1).
 function Shared.MoneyMultiplier(key: string): number
 	local variant = Shared.Parse(key)
 	if not variant then
 		return 1
 	end
-	return variant.mutation.Multiplier + variant.sizeMultiplier - 1
+	return variant.mutation.Multiplier * variant.sizeMultiplier ^ Config.MoneySizeExponent
 end
 
 -- "Gold BIG", "INFINITE (x52.31)", "" for plain.
@@ -262,7 +374,7 @@ function Shared.ApplyLook(model: Model, key: string, scale: boolean?)
 	end
 	Shared.Recolor(model, variant.mutation)
 	if scale and variant.sizeMultiplier ~= 1 then
-		model:ScaleTo(model:GetScale() * variant.sizeMultiplier ^ Config.VisualExponent)
+		model:ScaleTo(model:GetScale() * math.min(variant.sizeMultiplier, Config.VisualMaxMultiplier) ^ Config.VisualExponent)
 	end
 	model:SetAttribute("Mutation", variant.mutation.Id)
 	model:SetAttribute("Size", variant.size.Id)

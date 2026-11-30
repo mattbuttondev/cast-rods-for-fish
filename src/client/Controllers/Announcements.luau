@@ -20,8 +20,9 @@
 	climb the ladder from Common (tier 1 = Common, tier 2 = Uncommon, ...).
 
 	"Just reached" means the money went from below the price to at or above it, so nothing is
-	announced for what you could already afford when your save loaded. Both teleports take you
-	off the training pad first. Buying what's announced closes its announcement.
+	announced for what you could already afford when your save loaded. Each kind of banner can
+	open once per ANNOUNCE_TIME seconds. A new offer replaces any waiting offer of the same kind.
+	Both teleports take you off the training pad first. Buying what's announced closes its announcement.
 ]]
 
 local Local = {}
@@ -40,6 +41,8 @@ local PlotsConfig = require(Configs:WaitForChild("Plots"))
 local Rarities = require(Configs:WaitForChild("Rarities"))
 local Scripts = ReplicatedStorage:WaitForChild("Scripts")
 local Notify = require(Scripts:WaitForChild("Notify"))
+local CastGate = require(Scripts:WaitForChild("CastGate"))
+local TutorialGate = require(Scripts:WaitForChild("TutorialGate"))
 local NumberFormat = require(Scripts:WaitForChild("NumberFormat"))
 local BaitModels = require(Scripts:WaitForChild("BaitModels"))
 local TrainingPads = require(script.Parent:WaitForChild("TrainingPads"))
@@ -53,7 +56,16 @@ local ZONE_SPIN_SPEED = 0.35 -- the zone preview turns more slowly (it is wide)
 
 local player = Players.LocalPlayer
 
+type Offer = { kind: "Bait", price: number, bait: any }
+	| { kind: "Zone" | "Plot", price: number, tier: number }
+
 Local.LastMoney = nil :: number? -- nil until the save has loaded
+type AnnouncementQueue = { pending: Offer?, nextAt: number, waiting: boolean }
+Local.Queues = {
+	Bait = { nextAt = 0, waiting = false },
+	Zone = { nextAt = 0, waiting = false },
+	Plot = { nextAt = 0, waiting = false },
+} :: { ["Bait" | "Zone" | "Plot"]: AnnouncementQueue }
 Local.BaitShown = nil :: { id: string, close: () -> () }? -- bait announcement showing
 Local.CloseZone = nil :: (() -> ())? -- zone announcement showing
 Local.ClosePlot = nil :: (() -> ())? -- plot announcement showing
@@ -122,6 +134,7 @@ function Local.ApplyRarity(banner: Instance, rarity: string)
 	local frame = banner:FindFirstChild("BaitImage", true)
 	if frame and (frame:IsA("ImageLabel") or frame:IsA("ImageButton")) then
 		frame.Image = Rarities.Card(rarity)
+		frame.ImageColor3 = Rarities.Tint(rarity)
 	end
 	local name = banner:FindFirstChild("Name", true)
 	if name and name:IsA("TextLabel") then
@@ -409,34 +422,84 @@ function Local.AnnouncePlot(tier: number, cost: number)
 	end)
 end
 
--- Money moved from `before` to `now`: announce whatever just became affordable.
-function Local.Check(before: number, now: number)
-	if now <= before then
+function Local.ShowPending(queue: AnnouncementQueue)
+	local offer = queue.pending
+	queue.pending = nil
+	if not offer or TutorialGate.InTutorial() or Local.Money() < offer.price then
 		return
 	end
-	local owned = Local.Owned()
-	local best = nil
-	for _, bait in BaitsConfig.List do
-		if bait.Price > 0 and not owned[bait.Id] and bait.Price > before and bait.Price <= now then
-			if not best or bait.Price > best.Price then
-				best = bait
-			end
+
+	local shown
+	if offer.kind == "Bait" then
+		if Local.Owned()[offer.bait.Id] then
+			return
 		end
-	end
-	if best then
-		Local.AnnounceBait(best)
+		Local.AnnounceBait(offer.bait)
+		shown = Local.BaitShown
+	elseif offer.kind == "Zone" then
+		if offer.tier ~= Local.ZoneTier() + 1 then
+			return
+		end
+		Local.AnnounceZone(offer.tier, offer.price)
+		shown = Local.CloseZone
+	else
+		if offer.tier ~= Local.PlotTier() + 1 then
+			return
+		end
+		Local.AnnouncePlot(offer.tier, offer.price)
+		shown = Local.ClosePlot
 	end
 
-	local tier = Local.ZoneTier()
-	local cost = TrainingZonesConfig.UpgradeCost(tier)
-	if cost and cost > before and cost <= now then
-		Local.AnnounceZone(tier + 1, cost)
+	if shown then
+		queue.nextAt = os.clock() + ANNOUNCE_TIME
+	end
+end
+
+function Local.Queue(offer: Offer)
+	local queue = Local.Queues[offer.kind]
+	queue.pending = offer
+	if queue.waiting then
+		return
+	end
+
+	local delay = queue.nextAt - os.clock()
+	if delay <= 0 and not CastGate.IsCasting() then
+		Local.ShowPending(queue)
+		return
+	end
+
+	queue.waiting = true
+	task.delay(math.max(0, delay), function()
+		CastGate.WaitClear()
+		queue.waiting = false
+		Local.ShowPending(queue)
+	end)
+end
+
+function Local.Check(before: number, now: number)
+	local owned = Local.Owned()
+	local bestBait = nil
+	local bestBaitPrice = before
+	for _, bait in BaitsConfig.List do
+		if bait.Price > 0 and not owned[bait.Id] and bait.Price > bestBaitPrice and bait.Price <= now then
+			bestBait = bait
+			bestBaitPrice = bait.Price
+		end
+	end
+	if bestBait then
+		Local.Queue({ kind = "Bait", price = bestBaitPrice, bait = bestBait })
+	end
+
+	local zoneTier = Local.ZoneTier()
+	local zoneCost = TrainingZonesConfig.UpgradeCost(zoneTier)
+	if zoneCost and zoneCost > before and zoneCost <= now then
+		Local.Queue({ kind = "Zone", price = zoneCost, tier = zoneTier + 1 })
 	end
 
 	local plotTier = Local.PlotTier()
 	local plotCost = PlotsConfig.UpgradeCost(plotTier)
 	if plotCost and plotCost > before and plotCost <= now then
-		Local.AnnouncePlot(plotTier + 1, plotCost)
+		Local.Queue({ kind = "Plot", price = plotCost, tier = plotTier + 1 })
 	end
 end
 
@@ -447,9 +510,11 @@ function Local.OnMoneyChanged()
 	local now = Local.Money()
 	local before = Local.LastMoney
 	Local.LastMoney = now
-	if before then
-		Local.Check(before, now)
+	if before == nil or now <= before or TutorialGate.InTutorial() then
+		return
 	end
+
+	Local.Check(before, now)
 end
 
 function Shared.OnStart()

@@ -12,10 +12,14 @@ local FishingCreatures = require(Scripts:WaitForChild("FishingCreatures"))
 local Progression = require(Scripts:WaitForChild("Progression"))
 local CreatureVariants = require(Scripts:WaitForChild("CreatureVariants"))
 local Leveling = require(script.Parent:WaitForChild("Leveling"))
+local Leaderboards = require(script.Parent:WaitForChild("Leaderboards"))
 local Notifications = require(script.Parent:WaitForChild("Notifications"))
 local RainbowWorms = require(script.Parent:WaitForChild("RainbowWorms"))
 local RainbowWormsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("RainbowWorms"))
-local BaitsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Baits"))
+local VariantsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Variants"))
+local AdminConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Admin"))
+local StagesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Stages"))
+local TutorialConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Tutorial"))
 local castRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CastRod")
 
 -- Server-side only. A real cast is busy for much longer than this; the gap stops a
@@ -24,7 +28,6 @@ local COOLDOWN = 3
 -- A catch can't be claimed in the same breath as the cast. Honest clients send it
 -- only after the bobber lands and the catch plays out.
 local MIN_CATCH_DELAY = 2
-local CAST_DISTANCE_SLACK = 30 -- casts may land up to the player's best cast (power + full meter) plus this
 local ZONE_MARGIN = 4 -- extra leeway for latency
 -- Inside StreamingTargetRadius (1024) so neighboring foci overlap and the route stays loaded.
 local FOCUS_SPACING = 600
@@ -32,14 +35,26 @@ local FOCUS_SPACING = 600
 local lastCast: { [Player]: number } = {}
 local lineOut: { [Player]: boolean } = {} -- cast landed and nothing caught yet
 local castStage: { [Player]: number } = {} -- stage the current cast landed in
+local castDepth: { [Player]: number } = {} -- how far into that stage (0 front .. 1 back)
 -- Mutation + size (CreatureVariants.Roll) for the player's next catch. Rolled when a cast is
 -- accepted and only replaced once a catch uses it, so reeling in early can't reroll it.
 local nextTraits: { [Player]: any } = {}
+-- What bites on the player's current cast (variant key), picked here when the cast goes out.
+local castCatch: { [Player]: string } = {}
 -- Creature the client's catch cutscene picked for the line that's out (Remotes.CastRod "Hook").
 local hooked: { [Player]: string } = {}
 -- Power bar finished (tapped), before its cast arrives (the rating shows first): when, and the
 -- stage that throw reaches. A death / reset in that gap still gets the catch.
-local tapped: { [Player]: { at: number, stage: number } } = {}
+local tapped: { [Player]: {
+	at: number,
+	character: Model,
+	zone: BasePart,
+	stand: CFrame,
+	target: Vector3,
+	stage: number,
+	depth: number,
+	lucky: boolean,
+} } = {}
 local TAP_WINDOW = 4 -- seconds a tap counts for if its cast never arrives
 -- A catch kept when the character died / reset before the throw finished (already in the
 -- inventory); on the next spawn it goes to hotbar slot 1 and the player is told.
@@ -56,16 +71,9 @@ function Local.SaveCatch(player: Player)
 	end
 end
 
--- Admin panel catches from any stage: in Studio, or the game's owner.
+-- Admin panel catches from any stage: Configs.Admin's one account only (Studio included).
 function Local.IsAdmin(player: Player): boolean
-	if RunService:IsStudio() then
-		return true
-	end
-	if game.CreatorType == Enum.CreatorType.User then
-		return player.UserId == game.CreatorId
-	end
-	local ok, rank = pcall(player.GetRankInGroup, player, game.CreatorId)
-	return ok and rank >= 255
+	return AdminConfig.IsAdmin(player)
 end
 
 function Local.TakePending(player: Player): { [string]: number }?
@@ -150,8 +158,10 @@ function Local.BuildCreatureTool(creatureId: string): Tool?
 	model:PivotTo(handle.CFrame * FishingCreatures.HoldPivot(model, id))
 	model.Parent = tool
 
+	local previewPartCount = 0
 	for _, descendant in model:GetDescendants() do
 		if descendant:IsA("BasePart") then
+			previewPartCount += 1
 			descendant.Anchored = false
 			descendant.CanCollide = false
 			descendant.CanQuery = false
@@ -166,6 +176,8 @@ function Local.BuildCreatureTool(creatureId: string): Tool?
 		end
 	end
 
+	-- Satchel waits for this many parts before cloning the model for its preview.
+	tool:SetAttribute("CreaturePreviewPartCount", previewPartCount)
 	tool.Grip = CFrame.new(0, -0.15, 0.1)
 	return tool
 end
@@ -241,11 +253,20 @@ function Local.RestoreInventory(player: Player)
 	end
 end
 
+-- Tutorial step 1 (walk to the fishing zone and catch an animal) is done once a catch is recorded.
+function Local.FinishFirstCatchStep(data)
+	if data.tutorialStep() == TutorialConfig.Steps.FirstCatch then
+		data.tutorialCompletedSteps(math.max(data.tutorialCompletedSteps(), TutorialConfig.Steps.FirstCatch))
+		data.tutorialStep(TutorialConfig.Steps.FirstCatch + 1)
+	end
+end
+
 function Local.RecordCatch(player: Player, creatureId: string)
 	local id = FishingCreatures.ResolveId(creatureId)
 	if not id then
 		return
 	end
+	FishingCreatures.NoteCatch(player, id) -- for the repeat penalty on the next roll
 	local data = Data.server[player]
 	if not data then
 		local pending = pendingCatch[player]
@@ -256,16 +277,21 @@ function Local.RecordCatch(player: Player, creatureId: string)
 		pending[id] = (pending[id] or 0) + 1
 		local shown = #Local.FindCreatureTools(player, id)
 		Local.SyncCreatureTool(player, id, shown + 1, true)
+		Notifications.AnnounceLuckyCatch(player, id)
 		return
 	end
+	data.lastCatch(id) -- for the free repeat upgrade
 	local base = FishingCreatures.BaseId(id) :: string
 	if data.index[base]() ~= true then
 		data.index[base](true)
 	end
 	local count = Local.CountOf(data.inventory[id]()) + 1
 	data.inventory[id](count)
+	Leaderboards.NoteCatch(player, id)
+	Local.FinishFirstCatchStep(data)
 	Local.SaveCatch(player)
 	Local.SyncCreatureTool(player, id, count, true)
+	Notifications.AnnounceLuckyCatch(player, id)
 end
 
 -- Writes catches that landed while the profile was still loading, then saves.
@@ -289,11 +315,13 @@ function Local.FlushPending(player: Player)
 			end
 			local count = Local.CountOf(data.inventory[id]()) + add
 			data.inventory[id](count)
+			Leaderboards.NoteCatch(player, id, add)
 			Local.SyncCreatureTool(player, id, count)
 			wrote = true
 		end
 	end
 	if wrote then
+		Local.FinishFirstCatchStep(data)
 		Local.SaveCatch(player)
 	end
 end
@@ -348,29 +376,46 @@ function Local.HoldRoute(player: Player, from: Vector3, to: Vector3)
 	streamFoci[player] = parts
 end
 
-function Local.Relay(sender: Player, ...)
-	for _, other in Players:GetPlayers() do
-		if other ~= sender then
-			castRemote:FireClient(other, ...)
-		end
-	end
+-- "Casting" (replicated Player attribute): true while planted on a zone with the power meter up
+-- ("Plant") and from the throw until the caster's cinematic is over ("Done"), or until the
+-- character goes. Controllers/CastHiding hides other players while either side is casting, so
+-- other players' casts aren't relayed or played at all.
+local planted: { [Player]: boolean } = {}
+local cinematic: { [Player]: boolean } = {}
+
+function Local.PaintCasting(player: Player)
+	player:SetAttribute("Casting", if planted[player] or cinematic[player] then true else nil)
+end
+
+function Local.SetCasting(player: Player, on: boolean)
+	cinematic[player] = if on then true else nil
+	Local.PaintCasting(player)
+end
+
+function Local.SetPlanted(player: Player, on: boolean)
+	planted[player] = if on then true else nil
+	RainbowWorms.SetMeterOpen(player, on)
+	Local.PaintCasting(player)
 end
 
 function Local.OnCastRequest(player: Player, action: unknown, data: unknown)
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not root then
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not root and action ~= "Cast" and action ~= "Plant" then
 		return
 	end
 
 	if action == "Tap" then
-		-- The power bar was tapped: remember the throw it makes (stage from the same distance
-		-- the client's cast will fly).
 		local power = data
 		if typeof(power) ~= "number" or power ~= power or power < 0 or power > Progression.CastMeterMaxPower then
 			return
 		end
-		if lineOut[player] or not FishingZones.GetZoneAt(root.Position, ZONE_MARGIN) then
+		if not root or not humanoid or humanoid.Health <= 0 or not planted[player] or lineOut[player] then
+			return
+		end
+		local zone = FishingZones.GetZoneAt(root.Position, ZONE_MARGIN)
+		if not zone then
 			return
 		end
 		-- Same pace as casts.
@@ -379,114 +424,178 @@ function Local.OnCastRequest(player: Player, action: unknown, data: unknown)
 		if now - last < COOLDOWN then
 			return
 		end
-		-- A used rainbow worm is spent on this throw, which always gets the forced meter result.
-		if RainbowWorms.Consume(player) then
+		-- A confirmed tap spends the prepared worm and locks in the lucky throw.
+		local lucky = RainbowWorms.Consume(player)
+		RainbowWorms.SetMeterOpen(player, false)
+		if lucky then
 			power = RainbowWormsConfig.ForcedPower
 		end
 		local data = Data.server[player]
 		local chosen = data and data.throwPower()
 		local distance = Progression:GetCastDistance(Leveling.GetLevel(player), power, if typeof(chosen) == "number" then chosen else nil)
-		tapped[player] = { at = os.clock(), stage = FishingCreatures.StageAt(distance) }
+		local stand = FishingZones.GetCastStand(zone, humanoid.HipHeight + root.Size.Y / 2)
+		local target = FishingZones.GetCastTarget(zone, stand.Position, { character }, distance)
+		local flat = Vector3.new(target.X - stand.X, 0, target.Z - stand.Z).Magnitude
+		tapped[player] = {
+			at = now,
+			character = character,
+			zone = zone,
+			stand = stand,
+			target = target,
+			stage = FishingCreatures.StageAt(flat),
+			depth = FishingCreatures.DepthAt(flat),
+			lucky = lucky,
+		}
 	elseif action == "Cast" then
-		local target = data
-		if typeof(target) ~= "Vector3" or target ~= target then -- type + NaN check
+		if typeof(data) ~= "number" then
 			return
 		end
+		local requestId = data
 		local now = os.clock()
-		if lastCast[player] and now - lastCast[player] < COOLDOWN then
+		local tap = tapped[player]
+		if not tap
+			or now - tap.at > TAP_WINDOW
+			or tap.character ~= character
+			or not root
+			or not humanoid
+			or humanoid.Health <= 0
+			or not planted[player]
+			or lineOut[player]
+			or (lastCast[player] and now - lastCast[player] < COOLDOWN)
+			or FishingZones.GetZoneAt(root.Position, ZONE_MARGIN) ~= tap.zone
+		then
+			castRemote:FireClient(player, "CastRejected", player, requestId)
 			return
 		end
-		local zone = FishingZones.GetZoneAt(root.Position, ZONE_MARGIN)
-		if not zone then
-			return
-		end
-		-- Same spot the client casts from: middle of the zone, on the water's edge.
-		local humanoid = character:FindFirstChildOfClass("Humanoid")
-		if humanoid then
-			local hip = humanoid.HipHeight + root.Size.Y / 2
-			root.AssemblyLinearVelocity = Vector3.zero
-			root.AssemblyAngularVelocity = Vector3.zero
-			root.CFrame = FishingZones.GetCastStand(zone, hip)
-		end
-		-- Casts fly base power + the meter's bonus (Progression:GetCastDistance).
-		local maxDistance = Progression:GetCastDistance(Leveling.GetLevel(player), Progression.CastMeterMaxPower) + CAST_DISTANCE_SLACK
-		local flat = Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z).Magnitude
-		if (target - root.Position).Magnitude > maxDistance then
-			return
-		end
+		tapped[player] = nil
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		root.CFrame = tap.stand
 		lastCast[player] = now
 		lineOut[player] = true
-		tapped[player] = nil -- the line is out now; that takes over
-		castStage[player] = FishingCreatures.StageAt(flat)
-		if not nextTraits[player] then
+		castStage[player] = tap.stage
+		castDepth[player] = tap.depth
+		-- Furthest stage reached (Services/Funnels' Stage Progression funnel).
+		local castData = Data.server[player]
+		if castData then
+			local best = castData.bestStage()
+			local reached = math.min(castStage[player], #StagesConfig.List)
+			if typeof(best) ~= "number" or reached > best then
+				castData.bestStage(reached)
+			end
+		end
+		-- Mutation + size: kept until something is caught (reeling in doesn't reroll it); a rainbow
+		-- worm throw always gets a fresh best-of-LuckRolls roll.
+		if tap.lucky then
+			nextTraits[player] = CreatureVariants.Roll(nil, RainbowWormsConfig.LuckRolls)
+		elseif not nextTraits[player] then
 			nextTraits[player] = CreatureVariants.Roll()
 		end
-		-- Only the caster hears its roll (the reveal and the hooked creature show it).
-		castRemote:FireClient(player, "Traits", player, nextTraits[player])
-		Local.HoldRoute(player, root.Position, target)
-		Local.Relay(player, "Cast", player, target)
-	elseif action == "Catch" then
-		-- One catch per cast, only a creature that exists, and not before the throw
-		-- could have reached the water.
-		-- The client names the creature; the mutation and size are the server's own roll.
-		local id = if typeof(data) == "string" then FishingCreatures.BaseId(data) else nil
-		local castAt = lastCast[player]
-		if not lineOut[player] or not id or not castAt or os.clock() - castAt < MIN_CATCH_DELAY then
-			return
+		local traits = nextTraits[player]
+		-- What bites is picked here, from the landing stage and depth, the equipped bait and the
+		-- repeat penalty (the client only plays it), with the free repeat upgrade on normal casts.
+		local data = Data.server[player]
+		local id = FishingCreatures.Pick(data and data.equippedBait(), castStage[player], castDepth[player], player)
+		local key = if id then CreatureVariants.Key(id, traits) else nil
+		local upgraded = false
+		if key and not tap.lucky and data then
+			local upgradeRoll = math.random()
+			local repeatFrom = FishingCreatures.ResolveId(data.lastCatch())
+			local repeatTo = repeatFrom and FishingCreatures.RepeatUpgrade(repeatFrom, repeatFrom)
+			if key == repeatFrom and repeatTo and upgradeRoll < VariantsConfig.RepeatUpgradeChance then
+				key, upgraded = repeatTo, true
+			end
 		end
-		-- Only creatures from the stage the bobber landed in (admins may pick any).
-		if FishingCreatures.StageOf(id) ~= castStage[player] and not Local.IsAdmin(player) then
+		castCatch[player] = key
+		-- Only the caster hears it (the reveal and the hooked creature show it).
+		Local.HoldRoute(player, tap.stand.Position, tap.target)
+		Local.SetCasting(player, true)
+		castRemote:FireClient(player, "CastAccepted", player, {
+			requestId = requestId,
+			target = tap.target,
+			stand = tap.stand,
+			stage = tap.stage,
+			mutation = traits.mutation,
+			size = traits.size,
+			sizeMultiplier = traits.sizeMultiplier,
+			catch = key,
+			upgraded = upgraded,
+		})
+		-- Tutorial step 8 ("Throw again") ends the tutorial with this throw.
+		if data and data.tutorialStep() == TutorialConfig.Steps.ThrowAgain then
+			data.tutorialCompletedSteps(TutorialConfig.Steps.ThrowAgain)
+			data.tutorialStep(TutorialConfig.Complete)
+		end
+	elseif action == "Catch" then
+		-- One catch per cast, and not before the throw could have reached the water. What is
+		-- caught is the server's own pick for this cast (castCatch); only an admin's catch picker
+		-- may name something else.
+		local castAt = lastCast[player]
+		local key = castCatch[player]
+		if Local.IsAdmin(player) and typeof(data) == "string" and FishingCreatures.ResolveId(data) then
+			key = FishingCreatures.ResolveId(data)
+		end
+		if not lineOut[player] or not key or not castAt or os.clock() - castAt < MIN_CATCH_DELAY then
 			return
 		end
 		lineOut[player] = nil
 		hooked[player] = nil
-		local key = CreatureVariants.Key(id, nextTraits[player])
+		castCatch[player] = nil
 		nextTraits[player] = nil
 		Local.RecordCatch(player, key)
-		Local.Relay(player, "Catch", player, key)
 	elseif action == "Hook" then
-		-- The cutscene picked what bites; kept in case the character is gone before "Catch".
-		local id = if typeof(data) == "string" then FishingCreatures.BaseId(data) else nil
-		if lineOut[player] and id and FishingCreatures.Exists(id)
-			and (FishingCreatures.StageOf(id) == castStage[player] or Local.IsAdmin(player)) then
-			hooked[player] = id
+		-- An admin's catch picker names what bites (kept in case the character is gone before
+		-- "Catch"); everyone else's catch is the server's own pick (castCatch).
+		local key = if typeof(data) == "string" then FishingCreatures.ResolveId(data) else nil
+		if lineOut[player] and key and Local.IsAdmin(player) and FishingCreatures.Exists(key) then
+			hooked[player] = key
 		end
 	elseif action == "Reel" then
 		lineOut[player] = nil
 		hooked[player] = nil
+		castCatch[player] = nil
 		tapped[player] = nil
 		Local.ClearStreamFoci(player)
-		Local.Relay(player, "Reel", player)
+	elseif action == "Done" then
+		-- The caster's cinematic is over (camera handed back).
+		Local.SetCasting(player, false)
+	elseif action == "Plant" then
+		-- Power meter up / let go. Not zone-checked: the client plants and teleports in the same
+		-- frame, so the server can still have the old position. It only hides the sender.
+		Local.SetPlanted(player, data == true and root ~= nil and humanoid ~= nil and humanoid.Health > 0)
 	end
 end
 
 -- The character went away after the power bar was tapped (died, reset, respawned): the catch is
 -- theirs anyway. Nothing is kept if they hadn't tapped yet. What bites is what the cutscene
 -- picked, or, if it hadn't got that far, a roll the same way (the throw's stage and the equipped
--- bait's luck), with the cast's mutation + size roll.
+-- bait's aim), with the cast's mutation + size roll.
 function Local.KeepCatch(player: Player)
 	local tap = tapped[player]
 	tapped[player] = nil
-	local stage: number?
+	local stage: number?, depth: number?
 	if lineOut[player] then
-		stage = castStage[player]
+		stage, depth = castStage[player], castDepth[player]
 	elseif tap and os.clock() - tap.at <= TAP_WINDOW then
-		stage = tap.stage -- tapped, but died before the cast went out
+		stage, depth = tap.stage, tap.depth -- tapped, but died before the cast went out
 	else
 		return
 	end
 	lineOut[player] = nil
-	local id = hooked[player]
+	-- The cast's own pick (or an admin's hooked choice); if the cast hadn't gone out yet, a
+	-- pick and roll the same way.
+	local key = hooked[player] or castCatch[player]
 	hooked[player] = nil
-	if not id then
+	castCatch[player] = nil
+	if not key then
 		local data = Data.server[player]
-		local luck = BaitsConfig.LuckOf(data and data.equippedBait())
-		id = FishingCreatures.Pick(luck, stage)
+		local id = FishingCreatures.Pick(data and data.equippedBait(), stage, depth, player)
+		if not id then
+			return
+		end
+		local rolls = if tap and tap.lucky then RainbowWormsConfig.LuckRolls else nil
+		key = CreatureVariants.Key(id, CreatureVariants.Roll(nil, rolls))
 	end
-	if not id then
-		return
-	end
-	local key = CreatureVariants.Key(id, nextTraits[player] or CreatureVariants.Roll())
 	nextTraits[player] = nil
 	-- Saved now, so it's kept even if they leave instead of respawning.
 	Local.RecordCatch(player, key)
@@ -514,10 +623,15 @@ function Local.Unhook(player: Player)
 	lastCast[player] = nil
 	lineOut[player] = nil
 	castStage[player] = nil
+	castDepth[player] = nil
+	castCatch[player] = nil
+	FishingCreatures.ForgetCatches(player)
 	nextTraits[player] = nil
 	hooked[player] = nil
 	tapped[player] = nil
 	respawnCatch[player] = nil
+	planted[player] = nil
+	cinematic[player] = nil
 	Local.ClearStreamFoci(player)
 end
 
@@ -525,6 +639,8 @@ function Local.Hook(player: Player)
 	player.CharacterRemoving:Connect(function()
 		Local.KeepCatch(player)
 		Local.ClearStreamFoci(player)
+		Local.SetCasting(player, false)
+		Local.SetPlanted(player, false)
 	end)
 	player.CharacterAdded:Connect(function()
 		task.defer(function()
@@ -537,6 +653,12 @@ function Local.Hook(player: Player)
 			task.wait()
 		end
 		if player.Parent then
+			-- The saved previous catch counts for the repeat penalty from the first cast.
+			local saved = Data.server[player]
+			local last = saved and saved.lastCatch()
+			if typeof(last) == "string" and last ~= "" then
+				FishingCreatures.NoteCatch(player, last)
+			end
 			Local.FlushPending(player)
 			Local.RestoreInventory(player)
 		end
@@ -564,7 +686,7 @@ function Local.EnsureRemote(name: string): RemoteEvent
 end
 
 function Local.OnSetMusicEnabled(player: Player, enabled: any)
-	if typeof(enabled) ~= "boolean" then
+	if not Local.IsAdmin(player) or typeof(enabled) ~= "boolean" then
 		return
 	end
 	local data = Data.server[player]
@@ -602,6 +724,10 @@ function Shared.OnStart()
 			if add > 0 then
 				data.index[FishingCreatures.BaseId(name) or name] = true
 				data.inventory[name] = Local.CountOf(data.inventory[name]) + add
+				if data.tutorialStep == TutorialConfig.Steps.FirstCatch then
+					data.tutorialCompletedSteps = math.max(data.tutorialCompletedSteps, TutorialConfig.Steps.FirstCatch)
+					data.tutorialStep = TutorialConfig.Steps.FirstCatch + 1
+				end
 			end
 		end
 	end)

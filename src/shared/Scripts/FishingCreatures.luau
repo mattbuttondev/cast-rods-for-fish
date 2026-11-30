@@ -26,6 +26,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local CreaturesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Creatures"))
 local CreatureVariants = require(script.Parent:WaitForChild("CreatureVariants"))
+local Rarities = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Rarities"))
 local Models = ReplicatedStorage:WaitForChild("Assets"):WaitForChild("Models")
 local Creatures = Models:WaitForChild("Creatures")
 
@@ -141,6 +142,30 @@ end
 -- Variant key for a base id + rolled traits.
 function Shared.WithTraits(id: string, traits: any): string
 	return CreatureVariants.Key(id, traits)
+end
+
+-- The free repeat upgrade (Configs.Variants.RepeatUpgradeChance): when catch `key` would be an
+-- exact repeat of `lastKey` (same animal, mutation and size), the key it becomes instead: the
+-- next animal up in that stage's Index with the same mutation and size, or, for the stage's top
+-- animal, the same animal one size up. nil when it isn't a repeat.
+function Shared.RepeatUpgrade(key: string, lastKey: string?): string?
+	local resolved = Shared.ResolveId(key)
+	if not resolved or typeof(lastKey) ~= "string" or Shared.ResolveId(lastKey) ~= resolved then
+		return nil
+	end
+	local base = Shared.BaseId(resolved) :: string
+	local traits = CreatureVariants.TraitsOf(resolved)
+	local ranks = Shared.StageRanks(Shared.StageOf(base) or 0)
+	local found = false
+	for _, entry in ranks do
+		if found and Shared.Template(entry.Id) then
+			return CreatureVariants.Key(entry.Id, traits)
+		end
+		if entry.Id == base then
+			found = true
+		end
+	end
+	return if traits then CreatureVariants.Key(base, CreatureVariants.SizeUp(traits)) else nil
 end
 
 function Shared.IdOf(model: Model): string?
@@ -259,10 +284,6 @@ function Shared.All(): { any }
 	return list
 end
 
--- How far each rarity is from Common, for bait luck (Mythic gets the full luck).
-local Rarities = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Rarities"))
-local LUCK_FULL_RANK = 5
-
 -- The stage (Configs.Creatures Stage / Configs.Stages index) a creature lives in, or nil.
 function Shared.StageOf(id: string): number?
 	local entry = Local.Entry(id)
@@ -288,49 +309,113 @@ function Shared.StageAt(distance: number): number
 	return math.max(1, Progression:GetStageIndex(distance))
 end
 
--- Picks which creature bites, weighted by CatchWeight. Returns its Id, or nil.
--- `stage` limits the roll to that stage's creatures (casts only catch what lives where the
--- bobber lands). `luck` (>= 1, from the equipped bait) multiplies each fish's weight by
--- luck^(rank / 5), so rarer fish are boosted more.
-function Shared.Pick(luck: number?, stage: number?): string?
-	local boost = if typeof(luck) == "number" and luck > 1 then luck else 1
-	local total, list = 0, {}
+-- Catchable entries of one stage in Index order (config order; CatchWeight > 0). Rank = position.
+function Shared.StageRanks(stage: number): { any }
+	local list = {}
 	for _, entry in CreaturesConfig.List do
-		local weight = if stage == nil or entry.Stage == stage then entry.CatchWeight else 0
-		if typeof(weight) == "number" and weight > 0 and boost > 1 then
-			local rank = Rarities.Get(entry.Rarity).Luck
-			weight *= boost ^ (rank / LUCK_FULL_RANK)
+		local weight = entry.CatchWeight
+		if entry.Stage == stage and typeof(weight) == "number" and weight > 0 then
+			table.insert(list, entry)
 		end
-		if typeof(weight) == "number" and weight > 0 and Shared.Template(entry.Id) then
+	end
+	return list
+end
+
+-- How far (0 = front .. 1 = back) a cast of `distance` studs lands into its stage.
+function Shared.DepthAt(distance: number): number
+	local StagesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Stages"))
+	local stage = StagesConfig.List[Shared.StageAt(distance)]
+	if not stage or stage.Length <= 0 then
+		return 1
+	end
+	return math.clamp((distance - stage.Start) / stage.Length, 0, 1)
+end
+
+-- Last catches per catcher (a Player, or anything else as a key): { newest, the one before }.
+local recentCatches: { [any]: { string } } = setmetatable({}, { __mode = "k" }) :: any
+
+-- Remembers a catch for the repeat penalty (Configs.Baits.RepeatPenalty).
+function Shared.NoteCatch(who: any, key: string)
+	local id = Shared.BaseId(key)
+	if who == nil or not id then
+		return
+	end
+	local list = recentCatches[who] or {}
+	table.insert(list, 1, id)
+	while #list > 2 do
+		table.remove(list)
+	end
+	recentCatches[who] = list
+end
+
+function Shared.ForgetCatches(who: any)
+	recentCatches[who] = nil
+end
+
+-- Chance (0..1) of each creature in `stage` biting on bait `baitId`, as { id = chance }.
+-- `depth` (0..1, see DepthAt; nil = no cap) caps the rank; `who` applies their repeat penalty.
+function Shared.BaitOdds(baitId: string?, stage: number, depth: number?, who: any?): { [string]: number }
+	local BaitsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Baits"))
+	local ranks = Shared.StageRanks(stage)
+	local cap = BaitsConfig.RankCap(depth, #ranks)
+	local aim = BaitsConfig.AimRank(baitId, stage, #ranks, depth) -- may sit above the cap
+	local recent = if who ~= nil then recentCatches[who] else nil
+	local total, odds = 0, {}
+	for rank, entry in ranks do
+		if rank <= cap and Shared.Template(entry.Id) then
+			local weight = BaitsConfig.RankWeight(rank, aim)
+			if recent then
+				for index, id in recent do
+					if id == entry.Id then
+						weight /= BaitsConfig.RepeatPenalty[index] or 1
+					end
+				end
+			end
+			odds[entry.Id] = weight
 			total += weight
-			table.insert(list, { id = entry.Id, weight = weight })
 		end
 	end
-	if total <= 0 then
-		return nil
+	for id, weight in odds do
+		odds[id] = if total > 0 then weight / total else 0
 	end
-	local roll = math.random() * total
-	for _, entry in list do
-		roll -= entry.weight
-		if roll <= 0 then
-			return entry.id
+	return odds
+end
+
+-- Picks which creature bites in `stage` (casts only catch what lives where the bobber lands).
+-- The equipped bait `baitId` aims at one of the stage's Index ranks and the odds fall off
+-- either side of it (Configs.Baits: AimRank / RankWeight); `depth` caps the rank and `who`'s
+-- recent catches are less likely (see BaitOdds). Returns the selected Id and its odds table.
+function Shared.Pick(baitId: string?, stage: number?, depth: number?, who: any?): (string?, { [string]: number })
+	if typeof(stage) ~= "number" then
+		return nil, {}
+	end
+	local odds = Shared.BaitOdds(baitId, stage, depth, who)
+	local roll, last = math.random(), nil
+	for _, entry in Shared.StageRanks(stage) do
+		local chance = odds[entry.Id]
+		if chance then
+			last = entry.Id
+			roll -= chance
+			if roll <= 0 then
+				return entry.Id, odds
+			end
 		end
 	end
-	return list[#list].id
+	return last, odds
 end
 
 function Shared.Exists(id: string): boolean
 	return Shared.Template(id) ~= nil
 end
 
--- Income of an id or variant key: base x (mutation + size - 1).
+-- Income of an id or variant key: base x mutation x size^1.8, rounded to a whole number.
 function Shared.MoneyPerSecond(key: string): number
 	local entry = Local.Entry(key)
 	local value = entry and entry.MoneyPerSecond
 	if typeof(value) ~= "number" then
 		return 0
 	end
-	return math.max(0, value) * CreatureVariants.MoneyMultiplier(key)
+	return math.floor(math.max(0, value) * CreatureVariants.MoneyMultiplier(key) + 0.5)
 end
 
 -- What the sell booth pays for one of these (Configs.Creatures.SellMultiplier x income).
@@ -357,6 +442,21 @@ function Shared.Odds(id: string): number
 		end
 	end
 	return math.max(1, math.round(total / weight))
+end
+
+-- Base mutation and size odds used by the catch reveal and Luckiest Catch leaderboard.
+function Shared.RevealOdds(key: string): number
+	return math.max(1, math.round(CreatureVariants.OddsMultiplier(key)))
+end
+
+-- Legacy species-weighted score. Actual species probabilities for a cast come from BaitOdds.
+function Shared.CatchOdds(key: string): number
+	local entry = Local.Entry(key)
+	if not entry then
+		return 1
+	end
+	local base = Rarities.Get(entry.Rarity).Odds or 1
+	return math.max(1, math.round(base * CreatureVariants.OddsMultiplier(key)))
 end
 
 function Shared.TailPeriod(id: string): number

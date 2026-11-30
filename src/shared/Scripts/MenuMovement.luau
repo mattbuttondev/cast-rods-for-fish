@@ -2,28 +2,115 @@
 	MenuMovement
 	Index, the plot, and the bait shop hide the other screen GUIs while they are open.
 	The thumbstick and jump button live on PlayerGui.TouchGui, so that GUI stays up and
-	above the menu. A modal button freezes the character, so menu buttons are kept
-	non-modal and the player controls stay enabled.
+	the player can still walk while a menu is open. A modal button freezes the character,
+	so menu buttons are kept non-modal and the player controls stay enabled.
+
+	Mobile: the dynamic thumbstick's touch area covers the whole bottom-left of the screen.
+	If TouchGui sits above a menu it swallows scroll drags on the menu (the player walks
+	instead of scrolling). So every watched menu panel is made Active (it sinks touches,
+	which keeps them away from the thumbstick) and, while any watched panel is on screen,
+	its ScreenGui is kept above TouchGui. Touches outside the panel still move the player.
 ]]
 
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 
 local MenuMovement = {}
 
 local controls: any = nil
 local controlsOn = false
-local raised: ScreenGui? = nil
-local raisedOrder: number? = nil
 
+-- ScreenGuis menus never switch off: touch controls, flying money, the message banners
+-- (MessagesGui) and anything marked KeepWithMenus (the tutorial's pointer, Controllers/Tutorial).
 function MenuMovement.KeepScreenGui(gui: Instance): boolean
 	return gui.Name == "TouchGui"
+		or gui.Name == "MoneyFly"
+		or gui.Name == "MessagesGui"
+		or gui:GetAttribute("KeepWithMenus") == true
 end
 
 local function clearModal(inst: Instance)
 	if inst:IsA("GuiButton") and inst.Modal then
 		inst.Modal = false
 	end
+end
+
+-- Watched menu panels -> true. Checked every frame to keep the open one above TouchGui.
+local watched: { [GuiObject]: boolean } = {}
+-- ScreenGui we lifted -> { from = original DisplayOrder, to = the order we set }.
+local lifted: { [ScreenGui]: { from: number, to: number } } = {}
+local loopStarted = false
+
+local function onScreen(root: GuiObject): ScreenGui?
+	local node: Instance? = root
+	while node and node:IsA("GuiObject") do
+		if not node.Visible then
+			return nil
+		end
+		node = node.Parent
+	end
+	if node and node:IsA("ScreenGui") and node.Enabled then
+		return node
+	end
+	return nil
+end
+
+local function touchGui(): ScreenGui?
+	local player = Players.LocalPlayer
+	local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
+	local touch = playerGui and playerGui:FindFirstChild("TouchGui")
+	if touch and touch:IsA("ScreenGui") then
+		return touch
+	end
+	return nil
+end
+
+local function update()
+	local touch = touchGui()
+	local want: { [ScreenGui]: boolean } = {}
+	if touch then
+		for root in watched do
+			if root.Parent == nil then
+				watched[root] = nil
+			else
+				local gui = onScreen(root)
+				if gui then
+					want[gui] = true
+				end
+			end
+		end
+	end
+
+	for gui in want do
+		local entry = lifted[gui]
+		if not entry then
+			entry = { from = gui.DisplayOrder, to = gui.DisplayOrder }
+			lifted[gui] = entry
+		end
+		if touch and gui.DisplayOrder <= touch.DisplayOrder then
+			gui.DisplayOrder = touch.DisplayOrder + 1
+			entry.to = gui.DisplayOrder
+		end
+	end
+
+	for gui, entry in lifted do
+		if not want[gui] then
+			-- Only undo our own change (Controllers/PowerSlider may have raised it since).
+			if gui.Parent and gui.DisplayOrder == entry.to then
+				gui.DisplayOrder = entry.from
+			end
+			lifted[gui] = nil
+		end
+	end
+end
+
+local function startLoop()
+	if loopStarted or not RunService:IsClient() then
+		return
+	end
+	loopStarted = true
+	RunService.RenderStepped:Connect(update)
 end
 
 -- Cloned cards can arrive after the menu opens. None of them may freeze movement.
@@ -38,6 +125,11 @@ function MenuMovement.Watch(root: Instance)
 			clearModal(nested)
 		end
 	end)
+	if root:IsA("GuiObject") then
+		root.Active = true -- touches on the panel never reach the thumbstick
+		watched[root] = true
+		startLoop()
+	end
 end
 
 local function enableControls()
@@ -70,33 +162,13 @@ local function enableControls()
 	end
 end
 
-local function raiseTouch(menuGui: ScreenGui)
-	local playerGui = menuGui.Parent
-	local touch = playerGui and playerGui:FindFirstChild("TouchGui")
-	if not (touch and touch:IsA("ScreenGui")) then
-		return
-	end
-	if raised ~= touch then
-		MenuMovement.Restore()
-		raised = touch
-		raisedOrder = touch.DisplayOrder
-	end
-	if touch.DisplayOrder <= menuGui.DisplayOrder then
-		touch.DisplayOrder = menuGui.DisplayOrder + 1
-	end
-end
-
-function MenuMovement.Enable(menuGui: ScreenGui)
+-- Called by menus as they open (and every frame while open). The draw order against
+-- TouchGui is handled by Watch's loop.
+function MenuMovement.Enable(_menuGui: ScreenGui)
 	enableControls()
-	raiseTouch(menuGui)
 end
 
-function MenuMovement.Restore()
-	if raised and raised.Parent and raisedOrder ~= nil then
-		raised.DisplayOrder = raisedOrder
-	end
-	raised = nil
-	raisedOrder = nil
-end
+-- Kept for callers; the Watch loop restores the draw order once no panel is on screen.
+function MenuMovement.Restore() end
 
 return MenuMovement

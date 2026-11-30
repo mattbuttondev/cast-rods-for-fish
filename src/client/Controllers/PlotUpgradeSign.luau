@@ -6,7 +6,7 @@
 
 		UpgradeSign      (sign post beside the gate)  pet capacity  "10 > 12" + price button
 		                 tap the board                Remotes.UpgradePlot
-		ZoneUpgradeSign  (yellow floor button)        "$25M" / "+8XP / s" billboard (next tier's rate)
+		ZoneUpgradeSign  (yellow floor button)        "$25M" / "+8 XP/s" billboard (next tier's rate)
 		                 ProximityPrompt              Remotes.UpgradeZone
 
 	Each has an "UpgradeGui" (SurfaceGui on the sign board / BillboardGui over the button).
@@ -31,7 +31,9 @@ local Workspace = game:GetService("Workspace")
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local PlotsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Plots"))
 local TrainingZonesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("TrainingZones"))
+local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
 local Notify = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("Notify"))
+local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local CHECK_EVERY = 0.25
 local ARROW_HEX = "#2FA84F"
@@ -58,14 +60,7 @@ local ZONE_SOUNDS = {
 }
 
 function Local.FormatNumber(amount: number): string
-	amount = math.max(0, amount)
-	for _, unit in { { 1e12, "T" }, { 1e9, "B" }, { 1e6, "M" }, { 1e3, "K" } } do
-		if amount >= unit[1] then
-			local text = string.format("%.1f", math.floor(amount / unit[1] * 10) / 10):gsub("%.0$", "")
-			return `{text}{unit[2]}`
-		end
-	end
-	return `{math.floor(amount)}`
+	return NumberFormat.Abbreviate(math.max(0, amount))
 end
 
 function Local.FormatCash(amount: number): string
@@ -99,7 +94,7 @@ Local.Signs = {
 		cost = TrainingZonesConfig.UpgradeCost,
 		sounds = ZONE_SOUNDS,
 		-- Floor button billboard: just the price and the next tier's training rate
-		-- ("+8XP / s" = 4 XP every 0.5s); at max, "MAX" and your current rate.
+		-- ("+8 XP/s" = 4 XP every 0.5s); at max, "MAX" and your current rate.
 		paint = function(gui: LayerCollector, tier: number, cost: number?)
 			local price = gui:FindFirstChild("Price") :: TextLabel?
 			local rate = gui:FindFirstChild("Rate") :: TextLabel?
@@ -117,7 +112,7 @@ Local.Signs = {
 			end
 			if rate then
 				local perSecond = TrainingZonesConfig.XpFor(shownTier) / interval
-				rate.Text = `{if cost then "+" else ""}{Local.FormatNumber(perSecond)}XP / s`
+				rate.Text = `{if cost then "+" else ""}{Local.FormatNumber(perSecond)} XP/s`
 			end
 		end,
 	},
@@ -330,6 +325,10 @@ function Local.Watch(player: Player, spec)
 						end
 						local cost = spec.cost(Local.Tier(spec, plot :: Model))
 						if not cost then
+							return
+						end
+						local action = if spec.remote == "UpgradeZone" then "ZoneUpgrade" else "PlotUpgrade"
+						if not TutorialGate.Check(action) then
 							return
 						end
 						if Local.Money() >= cost then

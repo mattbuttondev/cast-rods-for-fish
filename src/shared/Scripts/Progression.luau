@@ -7,13 +7,19 @@
 		local Progression = require(Scripts.Progression)
 		Progression:GetPower(level)              -- base power (level only, no boosts)
 		Progression:GetStagePosition(power)      -- 0 = start of stage 1, 1.5 = halfway through stage 2
+		Progression:GetDistanceForPower(power)   -- where in the world that power lands (studs)
 		Progression:GetRequiredXP(level)         -- XP to go from level to level + 1
 		Progression:GetXPBetweenLevels(a, b)     -- XP from level a to level b
 		Progression:ApplyXp(level, xp, amount)   -- -> level, xp, levelsGained, finished
 		Progression:GetProgress(level, xp)       -- 0..1 for the XP bar
 		Progression:GetThrowPower(level, chosen)  -- power a throw uses (the PowerSlider choice, capped)
 		Progression:GetCastDistance(level, bonus, chosen) -- studs a cast flies (throw power + meter bonus)
-		Progression:GetStageIndex(distance)       -- which stage (1..n) a distance lands in
+		Progression:GetStageIndex(distance)       -- which stage (1..n) a world distance lands in
+
+	Power and distance are different units: power (18 at level 1, +5 a level) is placed in a
+	stage by the stage's PowerStart / PowerLength (the Throw Food For Animals lane), and the
+	cast lands that same fraction of the way through the stage's world Start / Length. Stages
+	without PowerStart use their world Start / Length for both.
 
 	Progression.new(stages, settings) builds a separate calculator (used by tests to try
 	extra stages without touching the real config).
@@ -31,7 +37,7 @@ Progression.__index = Progression
 -- Doubles hold every integer exactly only up to here.
 Progression.MAX_EXACT_INTEGER = 2 ^ 53
 
-export type Stage = { Name: string, Start: number, Length: number, [any]: any }
+export type Stage = { Name: string, Start: number, Length: number, PowerStart: number?, PowerLength: number?, [any]: any }
 export type Settings = {
 	BasePower: number,
 	PowerPerLevel: number,
@@ -103,6 +109,14 @@ function Progression.new(stages: { Stage }, settings: Settings)
 		CastMeterMaxPower = (settings :: any).CastMeterMaxPower or 20,
 		_endOfContent = assert(END_OF_CONTENT[endMode], `Progression: unknown EndOfContent "{endMode}"`),
 	}, Progression)
+	-- Each stage's span in power units (PowerStart / PowerLength, else its world Start / Length).
+	local lane = {}
+	for index, stage in stages do
+		local start = if isFinite(stage.PowerStart) then stage.PowerStart else stage.Start
+		local length = if isFinite(stage.PowerLength) and (stage.PowerLength :: number) > 0 then stage.PowerLength else stage.Length
+		lane[index] = { Start = start, Length = length }
+	end
+	self.Lane = lane
 	self.InitialPosition = self:GetStagePosition(self.BasePower)
 	return self
 end
@@ -126,10 +140,10 @@ end
 
 -- Zero-based fractional stage position: (stage index - 1) + depth through that stage.
 function Progression.GetStagePosition(self: any, power: number): number
-	local stages = self.Stages
-	local last = #stages
+	local lane = self.Lane
+	local last = #lane
 	for index = last, 1, -1 do
-		local stage = stages[index]
+		local stage = lane[index]
 		if power >= stage.Start then
 			local depth = (power - stage.Start) / stage.Length
 			if index == last and depth > 1 then
@@ -139,6 +153,28 @@ function Progression.GetStagePosition(self: any, power: number): number
 		end
 	end
 	return 0 -- before the first stage
+end
+
+-- World distance (studs from the cast stand) that `power` lands at: the same fraction through
+-- the same stage as in power units. Short of stage 1 it scales linearly from the stand.
+function Progression.GetDistanceForPower(self: any, power: number): number
+	local lane, stages = self.Lane, self.Stages
+	local first = lane[1]
+	if power < first.Start then
+		return math.max(power, 0) * stages[1].Start / math.max(first.Start, 1e-9)
+	end
+	for index = #lane, 1, -1 do
+		local span = lane[index]
+		if power >= span.Start then
+			local depth = (power - span.Start) / span.Length
+			if index < #lane then
+				depth = math.min(depth, 1)
+			end
+			local stage = stages[index]
+			return stage.Start + depth * stage.Length
+		end
+	end
+	return 0
 end
 
 -- Index (1-based) of the stage a power value is in, or 0 before the first stage.
@@ -166,8 +202,9 @@ function Progression.GetContentEnd(self: any): number
 	return last.Start + last.Length
 end
 
--- How far a cast flies: base power plus the power meter's bonus (clamped to
--- 0 .. CastMeterMaxPower), stopping just short of the end of the last stage.
+-- How far a cast flies (world studs): base power plus the power meter's bonus (clamped to
+-- 0 .. CastMeterMaxPower), placed in the world by GetDistanceForPower, stopping just short
+-- of the end of the last stage.
 -- Power a throw uses. `chosen` is the player's throw power from the power slider (Data
 -- throwPower): kept between the level-1 power and their full power; nil / 0 = full power.
 function Progression.GetThrowPower(self: any, level: number, chosen: number?): number
@@ -180,7 +217,7 @@ end
 
 function Progression.GetCastDistance(self: any, level: number, meterBonus: number?, chosen: number?): number
 	local bonus = if isFinite(meterBonus) then math.clamp(meterBonus :: number, 0, self.CastMeterMaxPower) else 0
-	return math.min(self:GetThrowPower(level, chosen) + bonus, self:GetContentEnd() - 1)
+	return math.min(self:GetDistanceForPower(self:GetThrowPower(level, chosen) + bonus), self:GetContentEnd() - 1)
 end
 
 ------------------------------------------------------------------------

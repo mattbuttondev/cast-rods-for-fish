@@ -1,7 +1,7 @@
 --[[
 	Notify (client)
 	Pop-up messages at the top of the screen, built from the banner templates in
-	MainGui.MessageFrame (SuccessMessage, ErrorMessage, NoticeMessage). The templates themselves stay
+	MessagesGui.MessageFrame (SuccessMessage, ErrorMessage, NoticeMessage, GenericMessage). The templates themselves stay
 	hidden; each message is a copy that expands in, stays a moment and shrinks and fades away. MessageFrame's
 	UIListLayout stacks them. At most MAX_SHOWN are on screen; later ones wait in a queue and
 	show, in order, as earlier ones go.
@@ -25,19 +25,42 @@
 	the copy and wires its buttons.
 
 		local close = Notify.Announce("NewBaitAnnouncement", 10, function(banner, close) ... end)
+
+	Plot, Zone, and Bait announcements are skipped during the tutorial.
+
+	Nothing pops up during a cast (Scripts/CastGate: power meter up, throw, catch cinematic).
+	Messages and announcements raised then are held and shown, in order, once the cast is over
+	(announcements with their full duration; a newer one of the same kind replaces a held one).
+	Announce still returns a close function straight away: calling it before the banner shows
+	drops it.
 ]]
 
 local Shared = {}
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local AnnouncementConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Announcements"))
 
+local CastGate = require(script.Parent:WaitForChild("CastGate"))
+local TutorialGate = require(script.Parent:WaitForChild("TutorialGate"))
 local MainGuiLayout = require(script.Parent:WaitForChild("MainGuiLayout"))
 local UiSounds = require(script.Parent:WaitForChild("UiSounds"))
+local AnnouncementRichText = require(script.Parent:WaitForChild("AnnouncementRichText"))
 
-local MESSAGES_HOLDER = MainGuiLayout.MessagesHolder -- MainGui.MessageFrame
-local TEMPLATES = { Success = "SuccessMessage", Error = "ErrorMessage", Notice = "NoticeMessage" }
+local MESSAGES_GUI = "MessagesGui" -- the banners' own ScreenGui ...
+local MESSAGES_HOLDER = "MessageFrame" -- ... and the frame in it (older places: MainGui.MessageFrame)
+local TEMPLATES = { Success = "SuccessMessage", Error = "ErrorMessage", Notice = "NoticeMessage", Generic = "GenericMessage" }
 local ANNOUNCEMENTS = { "NewBaitAnnouncement", "NewZoneAnnouncement", "NewPlotAnnouncement", "OfflineEarningsReminder" }
+local TUTORIAL_HIDDEN_ANNOUNCEMENTS = {
+	NewBaitAnnouncement = true,
+	NewZoneAnnouncement = true,
+	NewPlotAnnouncement = true,
+}
+for _, tier in AnnouncementConfig.LuckyCatchTiers do
+	table.insert(ANNOUNCEMENTS, tier.Template)
+	TUTORIAL_HIDDEN_ANNOUNCEMENTS[tier.Template] = true
+end
 -- Scripts/UiSounds sound per announcement (default "Announce").
 local ANNOUNCE_SOUNDS = { OfflineEarningsReminder = "Reminder" }
 local ANNOUNCE_ORDER = -1e6 -- LayoutOrder base: above every ordinary message
@@ -48,17 +71,32 @@ local MAX_SHOWN = 5 -- on screen at once; the rest wait their turn
 local EXPAND_IN = TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 local SHRINK_OUT = TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.In)
 local FADE_OUT = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In) -- alongside the shrink
+local CATCH_ABOVE = UDim2.fromScale(0.5, -0.85)
+local CATCH_CENTER = UDim2.fromScale(0.5, 0.5)
+local CATCH_SLIDE_IN = TweenInfo.new(0.45, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local CATCH_ICON_SPIN = TweenInfo.new(0.58, Enum.EasingStyle.Quart, Enum.EasingDirection.Out, 0, false, 0.26)
+local CATCH_SLIDE_OUT = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+local CATCH_CHIME_DELAY = 0.42
+local RELEASE_DELAY = 0.6 -- after a cast ends, let the HUD come back before held popups show
 
 -- slot: the invisible frame MessageFrame's list lays out; banner: the message, centred in it.
-type Shown = { slot: GuiObject, banner: GuiObject, text: string, kind: string, token: number }
+type Shown = { slot: GuiObject, banner: GuiObject, text: string, kind: string, token: number, duration: number? }
 
 local templates: { [string]: GuiObject } = {}
 local holder: GuiObject? = nil
 local shown: { Shown } = {}
-local queue: { { kind: string, text: string, sound: string? } } = {}
+type AnnouncementOptions = { animated: boolean, speed: string?, displayTime: number?, styles: string? }
+local queue: { { kind: string, text: string, sound: string?, announcement: AnnouncementOptions? } } = {}
 local order = 0
 local announceTemplates: { [string]: GuiObject } = {}
 local announcing: { [string]: () -> () } = {} -- showing announcement -> its close function
+
+-- Held during a cast (see the header), in the order they came; kept across Init.
+type Held =
+	{ kind: "Message", messageKind: string, text: string, sound: string?, announcement: AnnouncementOptions? }
+	| { kind: "Announce", name: string, duration: number, configure: any, dropped: boolean, close: (() -> ())? }
+local held: { Held } = {}
+local heldAnnounce: { [string]: any } = {} -- name -> its held entry
 
 -- Finds MessageFrame and takes its banners as templates (authored hidden; kept hidden). Runs again after
 -- MainGui is rebuilt.
@@ -67,8 +105,12 @@ function Shared.Init(): boolean
 		return true
 	end
 	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	-- The banners now live in their own ScreenGui (MessagesGui.MessageFrame); older places kept
+	-- them in MainGui.MessageFrame.
+	local messagesGui = playerGui and playerGui:FindFirstChild(MESSAGES_GUI)
 	local mainGui = playerGui and playerGui:FindFirstChild("MainGui")
-	local frame = mainGui and mainGui:FindFirstChild(MESSAGES_HOLDER)
+	local frame = (messagesGui and messagesGui:FindFirstChild(MESSAGES_HOLDER))
+		or (mainGui and mainGui:FindFirstChild(MESSAGES_HOLDER))
 	if not (frame and frame:IsA("GuiObject")) then
 		return false
 	end
@@ -142,7 +184,7 @@ local function shrinkAway(entry: Shown)
 	tween:Play()
 end
 
-local display: (kind: string, text: string, sound: string?) -> ()
+local display: (kind: string, text: string, sound: string?, announcement: AnnouncementOptions?) -> ()
 
 local function remove(entry: Shown)
 	local index = table.find(shown, entry)
@@ -153,14 +195,14 @@ local function remove(entry: Shown)
 	-- A slot is free: the next queued message takes it.
 	local nextUp = table.remove(queue, 1)
 	if nextUp then
-		display(nextUp.kind, nextUp.text, nextUp.sound)
+		display(nextUp.kind, nextUp.text, nextUp.sound, nextUp.announcement)
 	end
 end
 
 local function schedule(entry: Shown)
 	entry.token += 1
 	local token = entry.token
-	task.delay(if entry.kind == "Notice" then NOTICE_TIME else SHOW_TIME, function()
+	task.delay(entry.duration or (if entry.kind == "Notice" then NOTICE_TIME else SHOW_TIME), function()
 		if entry.token == token and entry.slot.Parent then
 			remove(entry)
 		end
@@ -173,7 +215,11 @@ local function expandIn(banner: GuiObject)
 	TweenService:Create(scale, EXPAND_IN, { Scale = 1 }):Play()
 end
 
-function Shared.Show(kind: string, text: string, sound: string?)
+function Shared.Show(kind: string, text: string, sound: string?, announcement: AnnouncementOptions?)
+	if CastGate.IsCasting() then
+		table.insert(held, { kind = "Message", messageKind = kind, text = text, sound = sound, announcement = announcement })
+		return
+	end
 	if not Shared.Init() then
 		return
 	end
@@ -183,18 +229,61 @@ function Shared.Show(kind: string, text: string, sound: string?)
 	end
 	-- Every message gets its own banner, repeats included.
 	if #shown >= MAX_SHOWN then
-		table.insert(queue, { kind = kind, text = text, sound = sound })
+		table.insert(queue, { kind = kind, text = text, sound = sound, announcement = announcement })
 		return
 	end
-	display(kind, text, sound)
+	display(kind, text, sound, announcement)
 end
 
-display = function(kind: string, text: string, sound: string?)
+display = function(kind: string, text: string, sound: string?, announcement: AnnouncementOptions?)
 	local template = templates[kind]
 	if not (template and holder and holder.Parent) then
 		return
 	end
 	order += 1
+	if kind == "Generic" then
+		-- GenericMessage is already a wrapped, auto-height frame that fits the list directly.
+		local banner = template:Clone()
+		local message = banner:FindFirstChild("Message")
+		if not (message and message:IsA("TextLabel")) then
+			banner:Destroy()
+			return
+		end
+		message.AutoLocalize = false
+		local markup, rich = AnnouncementRichText.Render(text, announcement and announcement.styles)
+		message.RichText = rich
+		message.Text = markup
+		local animated = announcement ~= nil and announcement.animated
+		local selectedTime = announcement and announcement.displayTime
+		local displayTime = if selectedTime and table.find(AnnouncementConfig.DisplayTimes, selectedTime)
+			then selectedTime else AnnouncementConfig.DefaultDisplayTime
+		local typingTime = 0
+		local graphemes = 0
+		if animated then
+			for _ in utf8.graphemes(text) do
+				graphemes += 1
+			end
+			local speed = (announcement and announcement.speed) or AnnouncementConfig.DefaultSpeed
+			local multiplier = AnnouncementConfig.SpeedMultiplier[speed] or 1
+			typingTime = math.clamp(graphemes * 0.025, 0.25, 3) / multiplier
+		end
+		message.MaxVisibleGraphemes = if animated then 0 else -1
+		banner.Name = "GenericMessageShown"
+		banner.LayoutOrder = ANNOUNCE_ORDER + order
+		banner.Visible = true
+		banner.Parent = holder
+		if animated then
+			TweenService:Create(message, TweenInfo.new(typingTime, Enum.EasingStyle.Linear), {
+				MaxVisibleGraphemes = graphemes,
+			}):Play()
+		end
+		local entry: Shown = {
+			slot = banner, banner = banner, text = text, kind = kind, token = 0, duration = displayTime + typingTime,
+		}
+		table.insert(shown, entry)
+		schedule(entry)
+		return
+	end
 	-- The list lays out (and scales from) a frame's top-left corner, so the banner sits centred
 	-- in an invisible slot the list places; it grows and shrinks from its own middle.
 	local slot = Instance.new("Frame")
@@ -226,9 +315,113 @@ display = function(kind: string, text: string, sound: string?)
 	schedule(entry)
 end
 
+local announceNow: (name: string, duration: number, configure: ((GuiObject, () -> ()) -> ())?, isCatch: boolean?) -> (() -> ())?
+
+type CatchAnnouncement = {
+	name: string,
+	duration: number,
+	configure: ((GuiObject, () -> ()) -> ())?,
+}
+
+local pendingCatchAnnouncement: CatchAnnouncement? = nil
+local nextCatchAnnouncementAt = 0
+local catchCooldownTimer: thread? = nil
+
+local function releaseCatchAnnouncement()
+	local entry = pendingCatchAnnouncement
+	if not entry then
+		return
+	end
+	if TutorialGate.InTutorial() then
+		pendingCatchAnnouncement = nil
+		return
+	end
+	if CastGate.IsCasting() then
+		return
+	end
+
+	local remaining = nextCatchAnnouncementAt - os.clock()
+	if remaining > 0 or not Shared.Init() then
+		if not catchCooldownTimer then
+			catchCooldownTimer = task.delay(if remaining > 0 then remaining else 0.25, function()
+				catchCooldownTimer = nil
+				releaseCatchAnnouncement()
+			end)
+		end
+		return
+	end
+
+	pendingCatchAnnouncement = nil
+	if announceNow(entry.name, entry.duration, entry.configure, true) then
+		nextCatchAnnouncementAt = os.clock() + AnnouncementConfig.CatchCooldown
+	end
+end
+
+-- Catch tiers share one slot so an active cast or cooldown keeps only the latest catch.
+function Shared.AnnounceCatch(name: string, duration: number, configure: ((GuiObject, () -> ()) -> ())?)
+	pendingCatchAnnouncement = { name = name, duration = duration, configure = configure }
+	releaseCatchAnnouncement()
+end
+
 -- A priority announcement (see the header). Returns its close function, or nil if the
 -- template is missing.
 function Shared.Announce(name: string, duration: number, configure: ((GuiObject, () -> ()) -> ())?): (() -> ())?
+	if TUTORIAL_HIDDEN_ANNOUNCEMENTS[name] and TutorialGate.InTutorial() then
+		return nil
+	end
+	if not CastGate.IsCasting() then
+		return announceNow(name, duration, configure)
+	end
+	if not (Shared.Init() and announceTemplates[name]) then
+		return nil
+	end
+	local previous = heldAnnounce[name]
+	if previous then
+		previous.dropped = true
+	end
+	local entry = { kind = "Announce", name = name, duration = duration, configure = configure, dropped = false, close = nil }
+	heldAnnounce[name] = entry
+	table.insert(held, entry)
+	return function()
+		if entry.close then
+			entry.close()
+		else
+			entry.dropped = true
+			if heldAnnounce[name] == entry then
+				heldAnnounce[name] = nil
+			end
+		end
+	end
+end
+
+-- The cast is over: show what was held (announcements first, as they always sit on top).
+local function release()
+	if CastGate.IsCasting() then
+		return
+	end
+	local entries = table.clone(held)
+	table.clear(held)
+	table.clear(heldAnnounce)
+	for _, entry in entries do
+		if entry.kind == "Announce" and not entry.dropped
+			and not (TUTORIAL_HIDDEN_ANNOUNCEMENTS[entry.name] and TutorialGate.InTutorial()) then
+			entry.close = announceNow(entry.name, entry.duration, entry.configure)
+		end
+	end
+	for _, entry in entries do
+		if entry.kind == "Message" then
+			Shared.Show(entry.messageKind, entry.text, entry.sound, entry.announcement)
+		end
+	end
+end
+
+CastGate.OnClear(function()
+	task.wait(RELEASE_DELAY)
+	release()
+	releaseCatchAnnouncement()
+end)
+
+announceNow = function(name: string, duration: number, configure: ((GuiObject, () -> ()) -> ())?, isCatch: boolean?): (() -> ())?
 	if not Shared.Init() then
 		return nil
 	end
@@ -254,9 +447,23 @@ function Shared.Announce(name: string, duration: number, configure: ((GuiObject,
 	local banner = template:Clone()
 	banner.Name = "Banner"
 	banner.AnchorPoint = Vector2.new(0.5, 0.5)
-	banner.Position = UDim2.fromScale(0.5, 0.5)
+	banner.Position = if isCatch then CATCH_ABOVE else CATCH_CENTER
 	banner.Size = UDim2.fromScale(1, 1)
 	banner.Visible = true
+
+	local dismissButton: TextButton? = nil
+	if isCatch then
+		local button = Instance.new("TextButton")
+		button.Name = "DismissCatch"
+		button.Size = UDim2.fromScale(1, 1)
+		button.BackgroundTransparency = 1
+		button.Text = ""
+		button.AutoButtonColor = false
+		button.ZIndex = banner.ZIndex + 10
+		button:SetAttribute("NoButtonFx", true)
+		button.Parent = banner
+		dismissButton = button
+	end
 
 	local entry: Shown = { slot = slot, banner = banner, text = "", kind = name, token = 0 }
 	local closed = false
@@ -265,14 +472,28 @@ function Shared.Announce(name: string, duration: number, configure: ((GuiObject,
 			return
 		end
 		closed = true
+		if dismissButton then
+			dismissButton.Visible = false
+		end
 		if announcing[name] == close then
 			announcing[name] = nil
 		end
 		if slot.Parent then
-			shrinkAway(entry)
+			if isCatch then
+				local slide = TweenService:Create(banner, CATCH_SLIDE_OUT, { Position = CATCH_ABOVE })
+				slide.Completed:Once(function()
+					slot:Destroy()
+				end)
+				slide:Play()
+			else
+				shrinkAway(entry)
+			end
 		end
 	end
 	announcing[name] = close
+	if dismissButton then
+		dismissButton.Activated:Connect(close)
+	end
 
 	-- Timer bar empties over the duration.
 	local timer = banner:FindFirstChild("Timer", true)
@@ -293,8 +514,24 @@ function Shared.Announce(name: string, duration: number, configure: ((GuiObject,
 	end
 	banner.Parent = slot
 	slot.Parent = holder
-	expandIn(banner)
-	UiSounds.Play(ANNOUNCE_SOUNDS[name] or "Announce")
+	if isCatch then
+		TweenService:Create(banner, CATCH_SLIDE_IN, { Position = CATCH_CENTER }):Play()
+		local icon = banner:FindFirstChild("Icon")
+		if icon and icon:IsA("GuiObject") then
+			local rotation = icon.Rotation
+			icon.Rotation = rotation - 360
+			TweenService:Create(icon, CATCH_ICON_SPIN, { Rotation = rotation }):Play()
+		end
+		UiSounds.Play("CatchBannerWhoosh")
+		task.delay(CATCH_CHIME_DELAY, function()
+			if not closed and banner:IsDescendantOf(game) then
+				UiSounds.Play("CatchBannerChime")
+			end
+		end)
+	else
+		expandIn(banner)
+		UiSounds.Play(ANNOUNCE_SOUNDS[name] or "Announce")
+	end
 	task.delay(duration, close)
 	return close
 end

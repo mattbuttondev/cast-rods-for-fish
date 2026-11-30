@@ -206,7 +206,10 @@ function Shared:PlanApproach(bobber: Vector3, distance: number)
 		local along = Local.Bezier(best.from, best.control, best.to, math.random())
 		local offset = V(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5) * 16
 		local p = along + offset
-		p = V(p.X, math.clamp(p.Y, self.bedY + 0.3, self.surfaceY - 0.4), p.Z)
+		-- Shallow water can put the bed margin above the surface margin; clamp would then error.
+		local low = self.bedY + 0.3
+		local high = math.max(low, self.surfaceY - 0.4)
+		p = V(p.X, math.clamp(p.Y, low, high), p.Z)
 		local speck = Local.MakeSpeck("Speck", 0.05 + math.random() * 0.08, MOTE_COLOR, 0.3 + math.random() * 0.4)
 		speck.CFrame = CFrame.new(p)
 		speck.Parent = self.folder

@@ -8,6 +8,7 @@
 
 local Local = {}
 local Shared = {}
+local TutorialGate = require(game:GetService("ReplicatedStorage"):WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -53,6 +54,9 @@ end
 
 function Local.OnRedeem(player: Player, text: any)
 	if typeof(text) ~= "string" or #text > 50 then
+		return
+	end
+	if not TutorialGate.Allows("Codes", player, Notifications) then
 		return
 	end
 	local now = os.clock()

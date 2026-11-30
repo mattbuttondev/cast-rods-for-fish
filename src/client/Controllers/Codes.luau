@@ -16,6 +16,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MainGuiLayout"))
+local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local MAX_LENGTH = 10 -- characters the code box accepts
 
@@ -45,6 +46,9 @@ function Shared.OnStart()
 	local function redeem()
 		local text = input.Text
 		if string.gsub(text, "%s", "") == "" then
+			return
+		end
+		if not TutorialGate.Check("Codes") then
 			return
 		end
 		input.Text = ""

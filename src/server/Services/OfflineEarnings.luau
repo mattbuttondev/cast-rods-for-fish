@@ -25,6 +25,7 @@ local Config = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("O
 local Services = ServerScriptService:WaitForChild("Services")
 local Plots = require(Services:WaitForChild("Plots"))
 local Purchases = require(Services:WaitForChild("Purchases"))
+local Gamepasses = require(Services:WaitForChild("Gamepasses"))
 
 local CLAIM_COOLDOWN = 0.5
 local lastClaimAt: { [Player]: number } = {}
@@ -60,6 +61,8 @@ end
 
 -- Works out what the player earned while away and banks it as unclaimed.
 function Local.Accrue(player: Player)
+	-- x2 Cash pass (waits for the join ownership check so an owner isn't paid single).
+	local cashMultiplier = Gamepasses.CashMultiplier(player, true)
 	local data = Data.server[player]
 	if not data then
 		return
@@ -74,7 +77,7 @@ function Local.Accrue(player: Player)
 		return
 	end
 	local paidSeconds = math.min(away, Config.MaxSeconds)
-	local earned = Plots.IncomeRate(data) * paidSeconds * Config.RateMultiplier
+	local earned = Plots.IncomeRate(data) * cashMultiplier * paidSeconds * Config.RateMultiplier
 	if not finite(earned) or earned <= 0 then
 		return
 	end

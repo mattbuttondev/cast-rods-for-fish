@@ -20,16 +20,20 @@ local Shared = {}
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local Scripts = ReplicatedStorage:WaitForChild("Scripts")
 local FishingCast = require(Scripts:WaitForChild("FishingCast"))
 local TrainingPadSpots = require(Scripts:WaitForChild("TrainingPadSpots"))
 local BackpackGate = require(Scripts:WaitForChild("BackpackGate"))
+local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local ATTRIBUTE = "PadTarget"
 local SESSION_ATTRIBUTE = "PadSession"
+local BONUS_UNTIL_ATTRIBUTE = "PadBonusUntil"
 local HOLD_MIN, HOLD_MAX = 1.5, 2.5 -- seconds the bobber sits before the next practice cast
+local CAST_RETRY_DELAY = 1 -- the viewer may still be loading this character's rig
 local CONFIRM_TIMEOUT = 3 -- give up if the server still hasn't put us on the pad by then
 local RESEND_EVERY = 0.5 -- keep asking while we wait (the first ask can arrive mid-jump)
 local STEP_OFF_MARGIN = 1.5 -- must be this far past the pad's edge before it can take you again
@@ -43,6 +47,45 @@ local player = Players.LocalPlayer
 ------------------------------------------------------------------------
 Local.Casters = {} :: { [Model]: any }
 Local.Loops = {} :: { [Model]: { alive: boolean } }
+Local.BonusHighlights = {} :: { [Model]: Highlight }
+
+function Local.ClearBonusHighlight(character: Model)
+	local highlight = Local.BonusHighlights[character]
+	Local.BonusHighlights[character] = nil
+	if highlight then
+		highlight:Destroy()
+	end
+end
+
+function Local.RefreshBonusHighlight(character: Model)
+	Local.ClearBonusHighlight(character)
+	local untilTime = character:GetAttribute(BONUS_UNTIL_ATTRIBUTE)
+	local remaining = if typeof(untilTime) == "number" then untilTime - workspace:GetServerTimeNow() else 0
+	if not Local.Loops[character] or remaining <= 0 then
+		return
+	end
+
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "TrainingBonusHighlight"
+	highlight.Adornee = character
+	highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+	highlight.FillColor = Color3.fromRGB(140, 40, 225)
+	highlight.OutlineColor = Color3.fromRGB(235, 170, 255)
+	highlight.FillTransparency = 1
+	highlight.OutlineTransparency = 1
+	Local.BonusHighlights[character] = highlight
+	highlight.Parent = character
+
+	local tween = TweenService:Create(highlight,
+		TweenInfo.new(remaining / 2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, 0, true),
+		{ FillTransparency = 0.38, OutlineTransparency = 0.1 })
+	tween.Completed:Once(function()
+		if Local.BonusHighlights[character] == highlight then
+			Local.ClearBonusHighlight(character)
+		end
+	end)
+	tween:Play()
+end
 
 function Local.CasterFor(character: Model)
 	local caster = Local.Casters[character]
@@ -54,6 +97,7 @@ function Local.CasterFor(character: Model)
 end
 
 function Local.StopLoop(character: Model)
+	Local.ClearBonusHighlight(character)
 	local loop = Local.Loops[character]
 	if not loop then
 		return
@@ -72,6 +116,7 @@ function Local.StartLoop(character: Model, target: Vector3)
 	local caster = Local.CasterFor(character)
 	local loop = { alive = true }
 	Local.Loops[character] = loop
+	Local.RefreshBonusHighlight(character)
 	task.spawn(function()
 		while loop.alive and character.Parent do
 			local landed: boolean? = nil
@@ -84,8 +129,13 @@ function Local.StartLoop(character: Model, target: Vector3)
 			while loop.alive and landed == nil do
 				task.wait(0.1)
 			end
-			if not loop.alive or not landed then
+			if not loop.alive then
 				break
+			end
+			if not landed then
+				caster:destroy()
+				task.wait(CAST_RETRY_DELAY)
+				continue
 			end
 			local hold = HOLD_MIN + math.random() * (HOLD_MAX - HOLD_MIN)
 			local started = os.clock()
@@ -97,16 +147,8 @@ function Local.StartLoop(character: Model, target: Vector3)
 end
 
 function Local.Forget(character: Model)
-	local loop = Local.Loops[character]
-	if loop then
-		loop.alive = false
-		Local.Loops[character] = nil
-	end
-	local caster = Local.Casters[character]
-	if caster then
-		caster:destroy()
-		Local.Casters[character] = nil
-	end
+	Local.StopLoop(character)
+	Local.Casters[character] = nil
 end
 
 function Local.WatchCharacter(character: Model)
@@ -119,6 +161,9 @@ function Local.WatchCharacter(character: Model)
 		end
 	end
 	character:GetAttributeChangedSignal(ATTRIBUTE):Connect(refresh)
+	character:GetAttributeChangedSignal(BONUS_UNTIL_ATTRIBUTE):Connect(function()
+		Local.RefreshBonusHighlight(character)
+	end)
 	character.AncestryChanged:Connect(function()
 		if not character:IsDescendantOf(game) then
 			Local.Forget(character)
@@ -340,6 +385,12 @@ function Local.Update()
 	end
 	local pad = TrainingPadSpots.GetPadAt(root.Position, nil, player.UserId)
 	if pad then
+		-- During the tutorial the pad only works in its training steps: one error, then they
+		-- have to step off before it's checked again.
+		if not TutorialGate.Check("Training") then
+			state.mustStepOff = true
+			return
+		end
 		Local.Enter(pad, humanoid, root)
 	end
 end

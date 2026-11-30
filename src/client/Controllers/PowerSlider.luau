@@ -40,6 +40,7 @@ local NumberFormat = require(Scripts:WaitForChild("NumberFormat"))
 local FishingCreatures = require(Scripts:WaitForChild("FishingCreatures"))
 local MainGuiLayout = require(Scripts:WaitForChild("MainGuiLayout"))
 local StagesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Stages"))
+local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 -- The stats row's strength value while throwing below full power: red, light at the top to
 -- dark at the bottom (in place of its authored gradient).
@@ -145,7 +146,7 @@ function Local.Render()
 	end
 	-- The stats row's strength shows the chosen power, red while held below full power.
 	if view.strength then
-		view.strength.Text = NumberFormat.Abbreviate(math.floor(power + 0.5))
+		view.strength.Text = string.format("%.0f", math.floor(power + 0.5))
 		if view.strengthGradient and view.strengthColors then
 			view.strengthGradient.Color = if atMax then view.strengthColors else BELOW_MAX_GRADIENT
 		else
@@ -175,7 +176,7 @@ function Local.Render()
 		view.maxButton.Visible = not atMax
 	end
 	if view.stage then
-		local stage = FishingCreatures.StageAt(power)
+		local stage = FishingCreatures.StageAt(Progression:GetDistanceForPower(power))
 		view.stage.Text = string.upper(FishingCreatures.StageName(stage))
 		local info = StagesConfig.List[stage]
 		if info and info.Color then
@@ -442,6 +443,9 @@ function Local.Bind(gui: Instance)
 	end
 	if strength and strength:IsA("GuiButton") then
 		strength.Activated:Connect(function()
+			if not isOpen and not TutorialGate.Check("PowerSlider") then
+				return
+			end
 			if isOpen or Local.CanAdjust() then
 				Local.SetOpen(not isOpen)
 			end
@@ -449,6 +453,11 @@ function Local.Bind(gui: Instance)
 	end
 	Local.Render()
 end
+
+-- A cast starting closes this menu (MainGuiLayout.CloseMenus).
+MainGuiLayout.OnCloseMenus(function()
+	Local.SetOpen(false)
+end)
 
 function Shared.OnStart()
 	local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")

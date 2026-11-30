@@ -35,7 +35,8 @@ local BackpackGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForCh
 local MenuMovement = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MenuMovement"))
 local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MainGuiLayout"))
 local Notify = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("Notify"))
-local UiSounds = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("UiSounds"))
+local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
+local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 -- 16px when this row is its 1920×1080 width. The fraction follows the row on every device.
 local PADDING_PX = 16
@@ -45,8 +46,9 @@ type Bait = {
 	Id: string,
 	Name: string,
 	Rarity: string,
+	ShopTier: number,
 	Price: number,
-	Luck: number,
+	Level: number,
 	Order: number,
 }
 
@@ -61,7 +63,6 @@ type Card = {
 	spin: Spin?,
 	nameLabel: TextLabel?,
 	rarityLabel: TextLabel?,
-	tierLabel: TextLabel?,
 	equip: GuiObject?,
 	equipped: GuiObject?,
 	purchase: GuiObject?,
@@ -94,14 +95,7 @@ function Local.Find(parent: Instance?, name: string): Instance?
 end
 
 function Local.FormatCash(amount: number): string
-	amount = math.max(0, amount)
-	for _, unit in { { 1e15, "Qa" }, { 1e12, "T" }, { 1e9, "B" }, { 1e6, "M" }, { 1e3, "K" } } do
-		if amount >= unit[1] then
-			local text = string.format("%.1f", math.floor(amount / unit[1] * 10) / 10):gsub("%.0$", "")
-			return `${text}{unit[2]}`
-		end
-	end
-	return `${math.floor(amount)}`
+	return `${NumberFormat.Abbreviate(math.max(0, amount))}`
 end
 
 function Local.Owned(): { [string]: boolean }
@@ -283,7 +277,8 @@ end
 
 -- Authored card for this rarity (templates are keyed by the shown rarity name, e.g.
 -- "Mythical"). A rarity with no authored card but a FoodCard in Configs.Rarities (Secret)
--- gets a copy of the top card wearing that image.
+-- gets a copy of the top card wearing that image; one with a Tint instead (Eternal and up)
+-- gets the Common card tinted its colour.
 function Local.FrameFor(templates: { [string]: GuiObject }, rarity: string): GuiObject?
 	local info = Rarities.Get(rarity)
 	local template = templates[info.Name]
@@ -300,6 +295,16 @@ function Local.FrameFor(templates: { [string]: GuiObject }, rarity: string): Gui
 			end
 			templates[info.Name] = template
 		end
+	elseif not template and info.Tint and templates.Common then
+		template = templates.Common:Clone()
+		if template:IsA("ImageLabel") or template:IsA("ImageButton") then
+			template.ImageColor3 = info.Tint
+		end
+		local label = template:FindFirstChild("Rarity")
+		if label and label:IsA("TextLabel") then
+			label.Text = info.Name
+		end
+		templates[info.Name] = template
 	end
 	return template or templates.Common
 end
@@ -314,6 +319,10 @@ function Local.BuildCards(templates: { [string]: GuiObject })
 		local card = template:Clone()
 		card.Name = bait.Id
 		card.LayoutOrder = bait.Order
+		local tierLabel = Local.TextIn(card, "TierContainer")
+		if tierLabel then
+			tierLabel.Text = `Tier {bait.ShopTier}`
+		end
 		card.Visible = true
 		card.Parent = scrolling
 
@@ -332,7 +341,6 @@ function Local.BuildCards(templates: { [string]: GuiObject })
 			spin = if viewport then Local.MountPreview(viewport, bait.Id) else nil,
 			nameLabel = Local.TextIn(card, "Name"),
 			rarityLabel = Local.TextIn(card, "Rarity"),
-			tierLabel = Local.TextIn(card, "TierContainer"),
 			equip = Local.Button(card, "EquipButton"),
 			equipped = Local.Button(card, "EquippedButton"),
 			purchase = Local.Button(card, "PurchaseButton"),
@@ -489,6 +497,13 @@ function Local.Close()
 	BackpackGate.Show("FoodShop")
 end
 
+-- A cast starting closes this menu (MainGuiLayout.CloseMenus).
+MainGuiLayout.OnCloseMenus(function()
+	if shop then
+		Local.Close()
+	end
+end)
+
 function Shared.OnStart()
 	local player = Players.LocalPlayer
 	local playerGui = player:WaitForChild("PlayerGui")
@@ -566,13 +581,14 @@ function Shared.OnStart()
 	end)
 
 	local remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("BaitShop")
-	-- The bait you just asked to buy; the Purchase sound plays once the server says you own it.
-	local buying: { id: string, at: number }? = nil
+	-- The bait you just asked to buy; once the server says you own it, a "Bought X!" success
+	-- message shows with the normal success sound (not the cash one: no money is gained).
+	local buying: { id: string, name: string, at: number }? = nil
 	Data.client.ownedBaits.Changed(function()
 		local pending = buying
 		if pending and os.clock() - pending.at <= 5 and Local.Owned()[pending.id] then
 			buying = nil
-			UiSounds.Play("Purchase")
+			Notify.Success(`Bought {pending.name}!`)
 		end
 	end)
 	local function onAction(bait: Bait)
@@ -583,7 +599,7 @@ function Shared.OnStart()
 		if owned[bait.Id] then
 			remote:FireServer("Equip", bait.Id)
 		elseif Local.Money() >= bait.Price then
-			buying = { id = bait.Id, at = os.clock() }
+			buying = { id = bait.Id, name = bait.Name, at = os.clock() }
 			remote:FireServer("Buy", bait.Id)
 		else
 			Notify.Error("Not enough money!")
@@ -634,7 +650,12 @@ function Shared.OnStart()
 				Local.Close()
 			end
 		elseif not dismissed then
-			Local.Open()
+			-- Blocked during the tutorial until its bait step: one error per visit.
+			if TutorialGate.Check("BaitShop") then
+				Local.Open()
+			else
+				dismissed = true
+			end
 		end
 
 		if not shop.Visible then

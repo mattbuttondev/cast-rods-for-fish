@@ -5,6 +5,8 @@
 	Configs.Donations Developer Product. Services/Donations
 	counts the Robux toward the "Donator" overhead title. Cards whose ProductId is still 0 say
 	donations are coming soon. The authored Price labels are left as they are.
+	DonationsFrame.SupportOverview.DonationFrame.Donated shows the Robux this player has
+	donated (Data.robuxDonated): the Robux glyph, then the total with commas.
 ]]
 
 local Shared = {}
@@ -18,6 +20,8 @@ local MainGuiLayout = require(Scripts:WaitForChild("MainGuiLayout"))
 local Notify = require(Scripts:WaitForChild("Notify"))
 local CardConfirm = require(Scripts:WaitForChild("CardConfirm"))
 local Config = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Donations"))
+local Data = require(ReplicatedStorage:WaitForChild("Data"))
+local NumberFormat = require(Scripts:WaitForChild("NumberFormat"))
 
 function Shared.OnStart()
 	local player = Players.LocalPlayer
@@ -28,6 +32,23 @@ function Shared.OnStart()
 	if not cards then
 		warn("[Donations] SupportFrame is missing DonationsFrame.Packs.Donations")
 		return
+	end
+
+	local overview = donations:FindFirstChild("SupportOverview", true)
+	local donated = overview and overview:FindFirstChild("Donated", true)
+	if donated and donated:IsA("TextLabel") then
+		local function paint()
+			local ok, value = pcall(function()
+				return Data.client.robuxDonated()
+			end)
+			local total = if ok and typeof(value) == "number" and value == value then math.max(0, value) else 0
+			-- Robux glyph (U+E002) first, as the label was authored.
+			donated.Text = utf8.char(0xE002) .. NumberFormat.Commas(total)
+		end
+		paint()
+		Data.client.robuxDonated.Changed(paint)
+	else
+		warn("[Donations] SupportFrame is missing SupportOverview.DonationFrame.Donated")
 	end
 
 	local prompting = false

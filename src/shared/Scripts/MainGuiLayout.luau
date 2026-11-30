@@ -9,7 +9,6 @@
 		LeftFrame / RightFrame   side buttons: IndexButton, ShopButton / PlotButton
 		BottomLeftFrame.Stats    cash / strength / rainbow worms rows
 		BottomLeftFrame.PowerSlider  throw power panel (Controllers/PowerSlider)
-		MessageFrame             Success / Error / Notice message templates (Scripts/Notify)
 		TopRightFrame.RainbowWormPurchase  rainbow worm button (Controllers/RainbowWorms); shown
 		                         only while the cast power meter is up (Scripts/FishingPower)
 
@@ -19,6 +18,7 @@
 		MainGuiLayout.StatValue(gui, "Cash")        -> that row's number label
 		MainGuiLayout.WormPurchase(gui)             -> the rainbow worm frame
 		MainGuiLayout.NewHudHold()                  -> hold:Hide(gui, menu, options) / hold:Restore()
+		MainGuiLayout.OnCloseMenus(close) / CloseMenus()  menus register a closer; a cast closes them all
 		MainGuiLayout.HideHud(gui, menu, options)   -> restore function (one-off hold)
 
 	HideHud hides the HUD around an open menu: the side buttons and other menus,
@@ -43,9 +43,6 @@ local TweenService = game:GetService("TweenService")
 local MENU_HOLDER = "MainFrame"
 local BUTTON_HOLDERS = { "LeftFrame", "RightFrame" }
 local STATS_HOLDER = "BottomLeftFrame"
-local MESSAGES_HOLDER = "MessageFrame"
-
-Shared.MessagesHolder = MESSAGES_HOLDER
 
 function Shared.Menu(gui: Instance, name: string): GuiObject?
 	local holder = gui:FindFirstChild(MENU_HOLDER)
@@ -256,6 +253,12 @@ local function slideIn(object: GuiObject): boolean
 end
 
 local hiddenCount: { [GuiObject]: number } = {}
+local STAT_BADGE_VISIBILITY = "StatBadgeVisible"
+
+function Shared.SetStatBadgeVisible(badge: GuiObject, visible: boolean)
+	badge:SetAttribute(STAT_BADGE_VISIBILITY, visible)
+	badge.Visible = visible and hiddenCount[badge] == nil
+end
 
 local function flushSlideIns()
 	flushScheduled = false
@@ -332,13 +335,13 @@ function Hold:Hide(
 	for _, object in opts.keep or {} do
 		keep[object] = true
 	end
-	local function hide(object: Instance)
+	local function hide(object: Instance, holdWhileHidden: boolean?)
 		if not object:IsA("GuiObject") or keep[object] then
 			return
 		end
 		-- A panel still waiting to slide back in (another menu just closed) counts as held.
 		local heldElsewhere = (hiddenCount[object] or 0) > 0 or pendingIn[object] ~= nil
-		if not (object.Visible or heldElsewhere) then
+		if not (object.Visible or heldElsewhere or holdWhileHidden) then
 			return -- hidden by its own script (a closed menu): not ours to bring back
 		end
 		if not self.heldSet[object] then
@@ -361,10 +364,8 @@ function Hold:Hide(
 	local statsHolder = gui:FindFirstChild(STATS_HOLDER)
 	local menuTop = menu and topLevel(gui, menu)
 	for _, child in gui:GetChildren() do
-		-- Message banners stay so a menu can still say "Not enough money!".
 		local stays = child == menuTop
 			or child == menuHolder
-			or child.Name == MESSAGES_HOLDER
 			or (child == statsHolder and not opts.hideStats)
 		if not stays then
 			hide(child)
@@ -388,7 +389,13 @@ function Hold:Hide(
 	local stats = Shared.Stats(gui)
 	if stats and not opts.keepBadges and not opts.hideStats then
 		for _, descendant in stats:GetDescendants() do
-			if descendant.Name == "SettingsIcon" or descendant.Name == "Multiplier" then
+			if descendant.Name == "Multiplier" and descendant:IsA("GuiObject") then
+				-- Track ownership changes even when a menu opens before the badge is bound.
+				if descendant:GetAttribute(STAT_BADGE_VISIBILITY) == nil then
+					descendant:SetAttribute(STAT_BADGE_VISIBILITY, false)
+				end
+				hide(descendant, true)
+			elseif descendant.Name == "SettingsIcon" then
 				hide(descendant)
 			end
 		end
@@ -419,7 +426,7 @@ function Hold:Restore()
 				if self.slid[object] then
 					queueSlideIn(object, self.silent)
 				else
-					object.Visible = true
+					object.Visible = object:GetAttribute(STAT_BADGE_VISIBILITY) ~= false
 				end
 			end
 		else
@@ -443,6 +450,23 @@ function Hold:Restore()
 		end
 	end
 	self.raised = nil
+end
+
+-- Menus register how to close themselves; CloseMenus() closes every open one (a cast starting
+-- calls it before hiding the HUD, so no menu's hold is left tangled with the cast's).
+local menuClosers: { () -> () } = {}
+
+function Shared.OnCloseMenus(close: () -> ())
+	table.insert(menuClosers, close)
+end
+
+function Shared.CloseMenus()
+	for _, close in menuClosers do
+		local ok, err = pcall(close)
+		if not ok then
+			warn("[MainGuiLayout] closing a menu failed:", err)
+		end
+	end
 end
 
 -- One-off: hides the HUD around `menu` and returns a function that puts it back.

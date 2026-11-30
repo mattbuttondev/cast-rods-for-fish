@@ -8,9 +8,10 @@
 		SFX              slider: volume of the SFX sound group
 		View Other Pets  toggle: draw other players' plot pets
 		View Your Pets   toggle: draw your own plot pets
+		Show Admin Button   owner toggle: show the Admin icon in the top bar
+		Show Owner Title          owner toggle: show Owner above the avatar
 
-	Everything is saved to the player's data (musicVolume, sfxVolume, showOtherPets,
-	showOwnPets) over Remotes.SetSetting; sliders save when the drag ends.
+	Preferences are saved over Remotes.SetSetting; sliders save when the drag ends.
 
 	Sounds: every Sound is put in the "Music" or "SFX" SoundGroup (SoundService) as it appears,
 	unless it already has a group. Music is the tracks named in MUSIC below; everything else is SFX.
@@ -32,6 +33,7 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
+local Admin = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Admin"))
 local BackpackGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("BackpackGate"))
 local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MainGuiLayout"))
 local MenuMovement = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MenuMovement"))
@@ -49,9 +51,10 @@ local MUSIC = {
 	CastBed = true,
 }
 
--- Switch art (as authored on the two toggle rows).
+-- Switch art from the authored pet toggle rows.
 local SWITCH_ON = "rbxassetid://104887079659211"
 local SWITCH_OFF = "rbxassetid://113720305759988"
+Shared.PreloadImages = { SWITCH_ON, SWITCH_OFF } -- Controllers/GuiPreload
 local HANDLE_ON = { anchor = Vector2.new(1, 0.5), x = 0.935672522 }
 local HANDLE_OFF = { anchor = Vector2.new(0, 0.5), x = 0.0643274859 }
 local SWITCH_TWEEN = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -97,6 +100,8 @@ local settings = {
 	sfxVolume = 1,
 	showOtherPets = true,
 	showOwnPets = true,
+	showAdminButton = true,
+	showOwnerTitle = true,
 }
 
 ------------------------------------------------------------------------
@@ -405,7 +410,45 @@ local ROWS = {
 	SFX = { kind = "slider", key = "sfxVolume" },
 	["View Other Pets"] = { kind = "toggle", key = "showOtherPets" },
 	["View Your Pets"] = { kind = "toggle", key = "showOwnPets" },
+	["Show Admin Button"] = { kind = "toggle", key = "showAdminButton" },
+	["Show Owner Title"] = { kind = "toggle", key = "showOwnerTitle" },
 }
+
+function Local.AddOwnerRows(scrolling: ScrollingFrame)
+	for _, row in scrolling:GetChildren() do
+		local label = row:FindFirstChild("Label")
+		if label and label:IsA("TextLabel") and label.Text == "View Your Pets" and row:IsA("GuiObject") then
+			for order, title in { "Show Admin Button", "Show Owner Title" } do
+				local copy = row:Clone()
+				copy.Name = ROWS[title].key
+				copy.LayoutOrder = row.LayoutOrder + order
+				local copyLabel = copy:FindFirstChild("Label") :: TextLabel
+				copyLabel.Text = title
+				copy.Parent = scrolling
+			end
+
+			local layout = scrolling:FindFirstChildOfClass("UIListLayout")
+			if layout then
+				-- Keep the authored spacing relative to the viewport as the canvas grows.
+				local padding = layout.Padding
+				local function resizePadding()
+					layout.Padding = UDim.new(0, math.round(scrolling.AbsoluteWindowSize.Y * padding.Scale + padding.Offset))
+				end
+				local function resizeCanvas()
+					scrolling.CanvasSize = UDim2.fromOffset(0, math.ceil(layout.AbsoluteContentSize.Y))
+				end
+				scrolling.AutomaticCanvasSize = Enum.AutomaticSize.None
+				scrolling.ScrollingDirection = Enum.ScrollingDirection.Y
+				scrolling.ScrollBarThickness = 5
+				scrolling:GetPropertyChangedSignal("AbsoluteWindowSize"):Connect(resizePadding)
+				layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(resizeCanvas)
+				resizePadding()
+				resizeCanvas()
+			end
+			return
+		end
+	end
+end
 
 function Local.Bind(scrolling: Instance)
 	for _, row in scrolling:GetChildren() do
@@ -580,7 +623,9 @@ function Local.MakeIcon()
 	gearIcon = Icon.new()
 	gearIcon:setName("Settings")
 	gearIcon:setImage(GEAR_IMAGE)
-	gearIcon:setImageScale(0.8)
+	gearIcon:setImageScale(0.72)
+	-- The gear texture has more transparent padding below the artwork.
+	gearIcon:modifyTheme({ "Contents", "Position", UDim2.fromScale(0, 0.045) })
 	gearIcon:setCaption("Settings")
 	gearIcon:setOrder(ICON_ORDER)
 	gearIcon:bindEvent("selected", function()
@@ -594,6 +639,13 @@ function Local.MakeIcon()
 		end
 	end)
 end
+
+-- A cast starting closes this menu (MainGuiLayout.CloseMenus).
+MainGuiLayout.OnCloseMenus(function()
+	if isOpen then
+		Local.SetOpen(false)
+	end
+end)
 
 function Shared.OnStart()
 	musicGroup = Local.Group("Music")
@@ -621,7 +673,7 @@ function Shared.OnStart()
 	local closeButton = header and header:FindFirstChild("CloseButton")
 	local container = panel and panel:FindFirstChild("Container")
 	local scrolling = container and container:FindFirstChild("ScrollingFrame")
-	if not (settingsFrame and scrolling and closeButton and closeButton:IsA("GuiButton")) then
+	if not (settingsFrame and scrolling and scrolling:IsA("ScrollingFrame") and closeButton and closeButton:IsA("GuiButton")) then
 		warn("[Settings] MainGui is missing the settings layout")
 		return
 	end
@@ -629,6 +681,9 @@ function Shared.OnStart()
 	frame.Visible = false
 	MenuMovement.Watch(frame)
 
+	if Admin.IsAdmin(player) then
+		Local.AddOwnerRows(scrolling)
+	end
 	Local.Bind(scrolling)
 	closeButton.Activated:Connect(function()
 		Local.SetOpen(false)

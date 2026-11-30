@@ -10,10 +10,11 @@
 local Shared = {}
 
 -- Smallest first. Each step is 1000x the previous one.
-Shared.Suffixes = { "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc" }
+Shared.Suffixes = { "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc",
+	"Ud", "Dd", "Td", "Qad", "Qid", "Sxd", "Spd" }
 
--- One decimal, rounded down (so 999.99K never shows as "1000K"), trailing ".0" dropped.
-function Shared.Abbreviate(amount: number): string
+-- Round down to the requested decimal places (one by default) and drop trailing zeros.
+function Shared.Abbreviate(amount: number, decimalPlaces: number?): string
 	if amount ~= amount then
 		return "0"
 	end
@@ -32,7 +33,14 @@ function Shared.Abbreviate(amount: number): string
 		tier += 1
 		scaled /= 1000
 	end
-	local text = string.format("%.1f", math.floor(scaled * 10) / 10):gsub("%.0$", "")
+	-- The 1e-9 stops float error showing 1.5Qad as "1.4Qad".
+	local places = decimalPlaces or 1
+	local precision = 10 ^ places
+	local rounded = math.floor(scaled * precision + 1e-9) / precision
+	local text = string.format("%." .. places .. "f", rounded)
+	if places > 0 then
+		text = text:gsub("(%..-)0+$", "%1"):gsub("%.$", "")
+	end
 	return `{sign}{text}{Shared.Suffixes[tier]}`
 end
 

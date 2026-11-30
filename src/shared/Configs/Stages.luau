@@ -9,13 +9,22 @@
 		Stage N water spans 280 studs each after that.
 	These match the built world; don't change them to suit the progression curve.
 
+	PowerStart / PowerLength: where the stage sits in THROW POWER, copying the lane of Throw Food
+	For Animals area for area (Forest 5-173, Savanna 173-341 ... Deep Waters 1755-2045: 168 studs for
+	the first five areas, then 190, 215, 240, 265, 290; derived from the level that reaches each
+	area). Power (18 at level 1, +5 a level, +20 for a perfect meter) is placed in a stage by these,
+	and that same fraction of the stage is where the cast lands in the world (Start / Length). So a
+	level reaches the same point of a stage as in that game while the world keeps its 280-stud
+	stages, and XP per level (Scripts/Progression) matches too.
+
 	Progression (Scripts/Progression) reads this list to work out how far through the game a
 	player's power puts them. Configs.Creatures.Stages (stage names) is built from it.
 
 	Color is the stage's text colour in the UI (e.g. the power slider's "Lands in"), one distinct
 	colour per stage that reads on the dark panels.
 
-	Adding a stage: build it in the world, then append { Id, Name, Start, Length, Color } here
+	Adding a stage: build it in the world, then append { Id, Name, Start, Length, PowerStart,
+	PowerLength, Color } here
 	(and make sure Configs.Progression.Pace has a value for its far boundary).
 ]]
 
@@ -26,20 +35,22 @@ export type Stage = {
 	Name: string,
 	Start: number,
 	Length: number,
+	PowerStart: number?,
+	PowerLength: number?,
 	Color: Color3,
 }
 
 Shared.List = {
-	{ Id = "fishing_pond", Name = "Fishing Pond", Start = 2, Length = 279, Color = Color3.fromRGB(120, 225, 110) },
-	{ Id = "river_valley", Name = "River Valley", Start = 281, Length = 280, Color = Color3.fromRGB(80, 190, 255) },
-	{ Id = "tropical_ocean", Name = "Tropical Ocean", Start = 561, Length = 280, Color = Color3.fromRGB(40, 225, 215) },
-	{ Id = "coral_reef", Name = "Coral Reef", Start = 841, Length = 280, Color = Color3.fromRGB(255, 130, 150) },
-	{ Id = "murky_swamp", Name = "Murky Swamp", Start = 1121, Length = 280, Color = Color3.fromRGB(165, 190, 70) },
-	{ Id = "frozen_tundra", Name = "Frozen Tundra", Start = 1401, Length = 280, Color = Color3.fromRGB(190, 235, 255) },
-	{ Id = "volcanic_waters", Name = "Volcanic Waters", Start = 1681, Length = 280, Color = Color3.fromRGB(255, 110, 50) },
-	{ Id = "prehistoric_world", Name = "Prehistoric World", Start = 1961, Length = 280, Color = Color3.fromRGB(215, 165, 95) },
-	{ Id = "ancient_atlantis", Name = "Ancient Atlantis", Start = 2241, Length = 280, Color = Color3.fromRGB(255, 210, 90) },
-	{ Id = "the_abyss", Name = "The Abyss", Start = 2521, Length = 280, Color = Color3.fromRGB(160, 115, 255) },
+	{ Id = "fishing_pond", Name = "Fishing Pond", Start = 2, Length = 279, PowerStart = 5, PowerLength = 168, Color = Color3.fromRGB(120, 225, 110) },
+	{ Id = "river_valley", Name = "River Valley", Start = 281, Length = 280, PowerStart = 173, PowerLength = 168, Color = Color3.fromRGB(80, 190, 255) },
+	{ Id = "tropical_ocean", Name = "Tropical Ocean", Start = 561, Length = 280, PowerStart = 341, PowerLength = 168, Color = Color3.fromRGB(40, 225, 215) },
+	{ Id = "coral_reef", Name = "Coral Reef", Start = 841, Length = 280, PowerStart = 509, PowerLength = 168, Color = Color3.fromRGB(255, 130, 150) },
+	{ Id = "murky_swamp", Name = "Murky Swamp", Start = 1121, Length = 280, PowerStart = 677, PowerLength = 168, Color = Color3.fromRGB(165, 190, 70) },
+	{ Id = "frozen_tundra", Name = "Frozen Tundra", Start = 1401, Length = 280, PowerStart = 845, PowerLength = 190, Color = Color3.fromRGB(190, 235, 255) },
+	{ Id = "volcanic_waters", Name = "Volcanic Waters", Start = 1681, Length = 280, PowerStart = 1035, PowerLength = 215, Color = Color3.fromRGB(255, 110, 50) },
+	{ Id = "prehistoric_world", Name = "Prehistoric World", Start = 1961, Length = 280, PowerStart = 1250, PowerLength = 240, Color = Color3.fromRGB(215, 165, 95) },
+	{ Id = "ancient_atlantis", Name = "Ancient Atlantis", Start = 2241, Length = 280, PowerStart = 1490, PowerLength = 265, Color = Color3.fromRGB(255, 210, 90) },
+	{ Id = "the_abyss", Name = "The Abyss", Start = 2521, Length = 280, PowerStart = 1755, PowerLength = 290, Color = Color3.fromRGB(160, 115, 255) },
 } :: { Stage }
 
 Shared.ById = {} :: { [string]: Stage }
