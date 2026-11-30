@@ -48,7 +48,10 @@ local PLACE_LIFT = 0.4 -- PlotPets drops a pet's pivot this far above the clicke
 local LEG_SWING = 22 -- degrees legs swing fore/aft while walking
 local LEG_LIFT = 14 -- degrees a foot lifts as it swings forward
 local WADDLE = 2.5 -- degrees four-legged walkers roll side to side with each step
-local NEAR = 110 -- full-rate posing within this many studs of the camera
+local NEAR = 110
+local NEAR_POSE_INTERVAL = 1 / 30
+local FAR_POSE_INTERVAL = 1 / 12
+local VISIBILITY_INTERVAL = 0.2
 local FAR = 220 -- pets further than this hold still
 local SCAN_EVERY = 0.75
 local LABEL_GAP = 1.2 -- studs between the top of the pet and its label anchor
@@ -85,7 +88,9 @@ type Pet = {
 	roll: number,
 	pitch: number,
 	phase: number,
-	frame: number,
+	nextPose: number,
+	nextVisibility: number,
+	visible: boolean,
 }
 
 local pets: { [Model]: Pet } = {}
@@ -257,7 +262,9 @@ function Local.Add(model: Model, plot: Model)
 		roll = 0,
 		pitch = 0,
 		phase = math.random() * TAU,
-		frame = math.random(0, 2),
+		nextPose = os.clock() + math.random() * NEAR_POSE_INTERVAL,
+		nextVisibility = 0,
+		visible = false,
 	}
 	-- Start inside the roaming area (a pet placed near the fence would jump on its first step).
 	pet.pos = Local.Clamp(pet, pet.pos)
@@ -422,11 +429,23 @@ function Shared.OnStart()
 			if distance > FAR then
 				continue
 			end
+			if camera and now >= pet.nextVisibility then
+				pet.nextVisibility = now + VISIBILITY_INTERVAL
+				local point = camera:WorldToViewportPoint(pet.pos + V(0, pet.lift + pet.hover, 0))
+				local padding = math.clamp(pet.radius * camera.ViewportSize.Y / math.max(1, point.Z), 60, 250)
+				local size = camera.ViewportSize
+				pet.visible = distance < pet.radius * 2 or (point.Z > 0
+					and point.X >= -padding and point.X <= size.X + padding
+					and point.Y >= -padding and point.Y <= size.Y + padding)
+			end
 			Local.Step(pet, dt, now)
-			Local.MoveAnchor(pet, dt)
-			pet.frame += 1
-			if distance <= NEAR or pet.frame % 3 == 0 then
+			if pet.visible and now >= pet.nextPose then
+				local interval = if distance <= NEAR then NEAR_POSE_INTERVAL else FAR_POSE_INTERVAL
+				pet.nextPose = math.max(pet.nextPose + interval, now)
 				Local.Pose(pet, now)
+			end
+			if pet.visible then
+				Local.MoveAnchor(pet, dt)
 			end
 		end
 	end)

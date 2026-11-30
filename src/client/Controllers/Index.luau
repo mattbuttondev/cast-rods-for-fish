@@ -291,7 +291,7 @@ function Local.ClearModel(view: ViewportFrame)
 end
 
 function Local.MountModel(view: ViewportFrame, id: string)
-	CreatureIcon.Mount(view, id)
+	CreatureIcon.Watch(view, id)
 end
 
 function Local.PaintModel(slot: Slot, unlocked: boolean)

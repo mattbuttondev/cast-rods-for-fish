@@ -303,6 +303,15 @@ function Shared.MountIcon(view: ViewportFrame, key: string)
 	end)
 end
 
+function Shared.WatchIcon(view: ViewportFrame, key: string)
+	local id = Shared.BaseId(key)
+	if id then
+		require(script.Parent:WaitForChild("CreatureIcon")).Watch(view, id, function(model: Model)
+			CreatureVariants.ApplyLook(model, key, false)
+		end)
+	end
+end
+
 -- The stage a cast of `distance` studs (from the cast stand) lands in: 1 .. stage count.
 function Shared.StageAt(distance: number): number
 	local Progression = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("Progression"))

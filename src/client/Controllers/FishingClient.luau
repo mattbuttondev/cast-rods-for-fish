@@ -512,7 +512,7 @@ function Local.Start()
 				preview.Position = UDim2.fromOffset(4, 3)
 				preview.Size = UDim2.new(1, -8, 1, -26)
 				preview.Parent = tileButton
-				FishingCreatures.MountIcon(preview, id)
+				FishingCreatures.WatchIcon(preview, id)
 			end
 
 			local nameLabel = label(tileButton, "Title", name, 13)
@@ -2770,8 +2770,10 @@ function Local.Start()
 			endCinematic(id)
 			return
 		end
-		-- Tell the server what bit now, so a death / reset before the catch still gives it.
-		castRemote:FireServer("Hook", creature)
+		-- The server already knows normal catches. Only admin overrides need a hook update.
+		if selectedCatch or selectedMutation or selectedSize then
+			castRemote:FireServer("Hook", creature)
+		end
 		thisCaster.lastCatch = creature -- equipped once the player is back on their plot
 		local camera = workspace.CurrentCamera
 		local function current()

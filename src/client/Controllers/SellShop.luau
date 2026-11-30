@@ -183,7 +183,7 @@ function Local.ClearModel(view: ViewportFrame)
 end
 
 function Local.MountModel(view: ViewportFrame, id: string)
-	FishingCreatures.MountIcon(view, id) -- id may be a variant key: shows its mutation colours
+	FishingCreatures.WatchIcon(view, id) -- id may be a variant key: shows its mutation colours
 end
 
 function Local.Pin(gui: GuiObject, size: UDim2, position: UDim2, window: Vector2)

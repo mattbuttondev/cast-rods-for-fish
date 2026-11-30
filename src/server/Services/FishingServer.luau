@@ -119,7 +119,7 @@ function Local.FindCreatureTools(player: Player, creatureId: string): { Tool }
 	return tools
 end
 
--- Clones the creature onto a Tool so equipping it holds the model (no collision).
+-- Backpack tools carry the catch ID and a grip. Clients render the equipped creature.
 function Local.BuildCreatureTool(creatureId: string): Tool?
 	local id = FishingCreatures.ResolveId(creatureId)
 	local template = if id then FishingCreatures.Template(id) else nil
@@ -130,6 +130,7 @@ function Local.BuildCreatureTool(creatureId: string): Tool?
 	local tool = Instance.new("Tool")
 	tool.Name = FishingCreatures.DisplayName(id)
 	tool:SetAttribute("CreatureId", id) -- variant key
+	tool:AddTag("CatchTool")
 	-- Read by the hotbar (Satchel can't require FishingCreatures: it runs sandboxed).
 	tool:SetAttribute("Income", FishingCreatures.MoneyPerSecond(id))
 	tool.CanBeDropped = false
@@ -146,38 +147,6 @@ function Local.BuildCreatureTool(creatureId: string): Tool?
 	handle.Massless = true
 	handle.Parent = tool
 
-	local model = template:Clone()
-	model.Name = "Creature"
-	model:SetAttribute("CreatureId", id)
-	-- Normal size grown by its size tier and recoloured for its mutation, then squeezed for
-	-- holding so a big animal never swallows the view (FishingCreatures.HeldSize).
-	FishingCreatures.ScaleToNormalSize(model, id)
-	CreatureVariants.ApplyLook(model, id, true)
-	FishingCreatures.FitToHold(model)
-	-- Side-on across the front of the player, belly on the palm (FishingCreatures.HoldPivot).
-	model:PivotTo(handle.CFrame * FishingCreatures.HoldPivot(model, id))
-	model.Parent = tool
-
-	local previewPartCount = 0
-	for _, descendant in model:GetDescendants() do
-		if descendant:IsA("BasePart") then
-			previewPartCount += 1
-			descendant.Anchored = false
-			descendant.CanCollide = false
-			descendant.CanQuery = false
-			descendant.CanTouch = false
-			descendant.Massless = true
-			local weld = Instance.new("WeldConstraint")
-			weld.Part0 = handle
-			weld.Part1 = descendant
-			weld.Parent = handle
-		elseif descendant:IsA("Script") or descendant:IsA("LocalScript") then
-			descendant:Destroy()
-		end
-	end
-
-	-- Satchel waits for this many parts before cloning the model for its preview.
-	tool:SetAttribute("CreaturePreviewPartCount", previewPartCount)
 	tool.Grip = CFrame.new(0, -0.15, 0.1)
 	return tool
 end
@@ -194,16 +163,8 @@ function Local.SyncCreatureTool(player: Player, creatureId: string, count: numbe
 	local tools = Local.FindCreatureTools(player, id)
 	local label = FishingCreatures.DisplayName(id)
 
-	for index = #tools, 1, -1 do
-		local tool = tools[index]
-		if not tool:FindFirstChild("Creature") then
-			tool:Destroy()
-			table.remove(tools, index)
-		else
-			tool:SetAttribute("Count", nil)
-			tool:SetAttribute("CreatureId", id)
-			tool.Name = label
-		end
+	for _, tool in tools do
+		tool.Name = label
 	end
 
 	while #tools > count do
@@ -557,7 +518,7 @@ function Local.OnCastRequest(player: Player, action: unknown, data: unknown)
 		tapped[player] = nil
 		Local.ClearStreamFoci(player)
 	elseif action == "Done" then
-		-- The caster's cinematic is over (camera handed back).
+		Local.ClearStreamFoci(player)
 		Local.SetCasting(player, false)
 	elseif action == "Plant" then
 		-- Power meter up / let go. Not zone-checked: the client plants and teleports in the same

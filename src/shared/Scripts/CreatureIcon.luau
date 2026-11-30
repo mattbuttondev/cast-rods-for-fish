@@ -26,6 +26,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 -- a copy of this file's source. After changing this file, re-copy it into Satchel
 -- (see the BEGIN/END CreatureIcon markers in its source).
 
+local RunService = game:GetService("RunService")
+
 local MODEL_NAME = "CreatureIcon"
 local CAMERA_NAME = "CreatureIconCamera"
 
@@ -140,7 +142,10 @@ function Local.Fit(view: ViewportFrame, model: Model)
 	view.LightDirection = (camCf.LookVector - camCf.UpVector * 0.9 + camCf.RightVector * 0.55).Unit
 end
 
-function Shared.Clear(view: ViewportFrame)
+local watched: { [ViewportFrame]: { source: string, decorate: ((Model) -> ())?, loaded: boolean } } = {}
+local scanConnection: RBXScriptConnection?
+
+local function clearModel(view: ViewportFrame)
 	local mounted = Local.Mounted[view]
 	if mounted then
 		mounted.conn:Disconnect()
@@ -154,12 +159,17 @@ function Shared.Clear(view: ViewportFrame)
 	view.CurrentCamera = nil
 end
 
+function Shared.Clear(view: ViewportFrame)
+	watched[view] = nil
+	clearModel(view)
+end
+
 -- Shows creature `id` in `view`. Returns the model (or nil for an unknown id).
 -- `source`: a catalog id (its template is used), or a creature Model built from a template
 -- (e.g. the one on a hotbar tool, already recoloured for its mutation; its pivot carries the
 -- template's orientation). `decorate(model)` runs on the clone before framing (recolouring).
-function Shared.Mount(view: ViewportFrame, source: string | Model, decorate: ((Model) -> ())?): Model?
-	Shared.Clear(view)
+local function mount(view: ViewportFrame, source: string | Model, decorate: ((Model) -> ())?): Model?
+	clearModel(view)
 	local template: Instance? = nil
 	if typeof(source) == "Instance" then
 		template = source
@@ -196,6 +206,71 @@ function Shared.Mount(view: ViewportFrame, source: string | Model, decorate: ((M
 		end),
 	}
 	return model
+end
+
+function Shared.Mount(view: ViewportFrame, source: string | Model, decorate: ((Model) -> ())?): Model?
+	watched[view] = nil
+	return mount(view, source, decorate)
+end
+
+local function isVisible(view: ViewportFrame): boolean
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return false
+	end
+	local topLeft = view.AbsolutePosition:Max(Vector2.zero)
+	local bottomRight = (view.AbsolutePosition + view.AbsoluteSize):Min(camera.ViewportSize)
+	local item: Instance? = view
+	while item do
+		if item:IsA("GuiObject") then
+			if not item.Visible then
+				return false
+			end
+			if item.ClipsDescendants or item:IsA("ScrollingFrame") then
+				topLeft = topLeft:Max(item.AbsolutePosition)
+				bottomRight = bottomRight:Min(item.AbsolutePosition + item.AbsoluteSize)
+			end
+		elseif item:IsA("LayerCollector") then
+			return item.Enabled and bottomRight.X > topLeft.X and bottomRight.Y > topLeft.Y
+		end
+		item = item.Parent
+	end
+	return false
+end
+
+function Shared.Watch(view: ViewportFrame, id: string, decorate: ((Model) -> ())?)
+	Shared.Clear(view)
+	watched[view] = { source = id, decorate = decorate, loaded = false }
+	if scanConnection then
+		return
+	end
+
+	local elapsed = 0.08
+	scanConnection = RunService.Heartbeat:Connect(function(dt)
+		elapsed += dt
+		if elapsed < 0.08 then
+			return
+		end
+		elapsed = 0
+		local mounted = 0
+		for frame, preview in watched do
+			if not frame.Parent or not frame:IsDescendantOf(game) then
+				Shared.Clear(frame)
+			elseif isVisible(frame) then
+				if not preview.loaded and mounted < 4 then
+					preview.loaded = mount(frame, preview.source, preview.decorate) ~= nil
+					mounted += 1
+				end
+			elseif preview.loaded then
+				clearModel(frame)
+				preview.loaded = false
+			end
+		end
+		if not next(watched) then
+			scanConnection:Disconnect()
+			scanConnection = nil
+		end
+	end)
 end
 
 return Shared
