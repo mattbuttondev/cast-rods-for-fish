@@ -423,11 +423,12 @@ end
 
 function Shared.OnStart()
 	local world = workspace:WaitForChild("World")
-	local folders = {
-		world:WaitForChild("Fish"),
-		world:WaitForChild("OldFish"),
-	}
-	for _, folder in folders do
+	-- The creature gallery was moved to ServerStorage (2026-11-30); animate it only if present.
+	for _, name in { "Fish", "OldFish" } do
+		local folder = world:FindFirstChild(name)
+		if not folder then
+			continue
+		end
 		for _, child in folder:GetChildren() do
 			Local.Start(child)
 		end
