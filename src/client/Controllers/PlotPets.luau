@@ -3,7 +3,7 @@
 	Equip a creature from Satchel, then click inside your plot to place it. While one is held,
 	a ring on the floor under the cursor shows where it would go (yellow inside your plot, red
 	outside). Pick it back up from the plot menu.
-	Owned pets get a black outline plus an overhead name / income label.
+	Placed pets get an overhead name / income label. Your own pets also get a black outline.
 ]]
 
 local Local = {}
@@ -16,6 +16,7 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local PlotsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Plots"))
+local GamepassesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Gamepasses"))
 local FishingCreatures = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("FishingCreatures"))
 local Rarities = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Rarities"))
 local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
@@ -28,6 +29,7 @@ local RING_WIDTH = 0.35
 local RING_OK = Color3.fromRGB(255, 220, 40) -- yellow
 local RING_BAD = Color3.fromRGB(235, 70, 70)
 local LABEL_PREFIX = "PlotPetLabel_"
+local DOUBLE_CASH_ATTRIBUTE = GamepassesConfig.Attribute("DoubleCash")
 
 function Local.PlotsFolder(): Folder?
 	local world = Workspace:FindFirstChild("World")
@@ -105,22 +107,61 @@ function Local.ClearOwnerVisuals(model: Model, player: Player?)
 	end
 end
 
-function Local.ApplyOwnerVisuals(model: Model, player: Player)
-	Local.ClearOwnerVisuals(model, player)
-	if model:GetAttribute("OwnerUserId") ~= player.UserId then
+local function bindIncomeSuffix(billboard: BillboardGui, label: TextLabel, ownerId: any, baseText: string)
+	if typeof(ownerId) ~= "number" then
 		return
 	end
 
-	local style = PlotsConfig.PetHighlight
-	local highlight = Instance.new("Highlight")
-	highlight.Name = HIGHLIGHT_NAME
-	highlight.Adornee = model
-	highlight.DepthMode = Enum.HighlightDepthMode.Occluded
-	highlight.OutlineColor = style.Outline
-	highlight.FillColor = style.Fill
-	highlight.OutlineTransparency = style.OutlineTransparency
-	highlight.FillTransparency = style.FillTransparency
-	highlight.Parent = model
+	label.RichText = true
+	local ownershipChanged: RBXScriptConnection?
+	local ownerJoined: RBXScriptConnection?
+
+	local function bind(owner: Player)
+		local function update()
+			local ownsDoubleCash = owner:GetAttribute(DOUBLE_CASH_ATTRIBUTE) == true
+			label.Text = baseText .. (if ownsDoubleCash then GamepassesConfig.DoubleCashSuffix else "")
+		end
+		ownershipChanged = owner:GetAttributeChangedSignal(DOUBLE_CASH_ATTRIBUTE):Connect(update)
+		update()
+	end
+
+	local owner = Players:GetPlayerByUserId(ownerId)
+	if owner then
+		bind(owner)
+	else
+		ownerJoined = Players.PlayerAdded:Connect(function(joined)
+			if joined.UserId == ownerId and ownerJoined then
+				ownerJoined:Disconnect()
+				ownerJoined = nil
+				bind(joined)
+			end
+		end)
+	end
+	billboard.Destroying:Once(function()
+		if ownerJoined then
+			ownerJoined:Disconnect()
+		end
+		if ownershipChanged then
+			ownershipChanged:Disconnect()
+		end
+	end)
+end
+
+function Local.ApplyPetVisuals(model: Model, player: Player)
+	Local.ClearOwnerVisuals(model, player)
+	local ownerId = model:GetAttribute("OwnerUserId")
+	if ownerId == player.UserId then
+		local style = PlotsConfig.PetHighlight
+		local highlight = Instance.new("Highlight")
+		highlight.Name = HIGHLIGHT_NAME
+		highlight.Adornee = model
+		highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+		highlight.OutlineColor = style.Outline
+		highlight.FillColor = style.Fill
+		highlight.OutlineTransparency = style.OutlineTransparency
+		highlight.FillTransparency = style.FillTransparency
+		highlight.Parent = model
+	end
 
 	local creatureId = Local.CreatureIdOf(model)
 	if not creatureId then
@@ -223,6 +264,9 @@ function Local.ApplyOwnerVisuals(model: Model, player: Player)
 			gradient.Parent = label
 		end
 		label.Parent = billboard
+		if line.name == "Income" then
+			bindIncomeSuffix(billboard, label, ownerId, line.text)
+		end
 		table.insert(labels, { label = label, scale = line.scale, gradient = gradient, stroke = stroke, strokeWidth = line.stroke or 4 })
 	end
 
@@ -244,10 +288,14 @@ function Local.ApplyOwnerVisuals(model: Model, player: Player)
 	fitText()
 	billboard:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitText)
 
-	model.Destroying:Connect(function()
-		if billboard.Parent then
+	-- Streamed-out pets leave Workspace without necessarily being destroyed.
+	local ancestryConnection = model.AncestryChanged:Connect(function()
+		if not model:IsDescendantOf(Workspace) then
 			billboard:Destroy()
 		end
+	end)
+	billboard.Destroying:Once(function()
+		ancestryConnection:Disconnect()
 	end)
 end
 
@@ -255,9 +303,9 @@ function Local.WatchPet(model: Instance, player: Player)
 	if not model:IsA("Model") then
 		return
 	end
-	Local.ApplyOwnerVisuals(model, player)
+	Local.ApplyPetVisuals(model, player)
 	model:GetAttributeChangedSignal("OwnerUserId"):Connect(function()
-		Local.ApplyOwnerVisuals(model, player)
+		Local.ApplyPetVisuals(model, player)
 	end)
 end
 

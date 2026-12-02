@@ -593,8 +593,11 @@ function Local.RestoreOtherGuis()
 end
 
 function Local.SetOpen(on: boolean)
-	if open == on then
+	if open == on or (on and (MainGuiLayout.IsTraining() or MainGuiLayout.IsBoothMenuOpen(mainGui))) then
 		return
+	end
+	if on then
+		MainGuiLayout.CloseMenus()
 	end
 	open = on
 	if on then

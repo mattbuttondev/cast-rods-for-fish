@@ -23,9 +23,9 @@
 
 	HideHud hides the HUD around an open menu: the side buttons and other menus,
 	and the stats' x2 / settings badges. The stats themselves stay, drawn above the menu.
-	options.keepBadges leaves the badges; options.hideStats hides the stats too; options.keep is
-	a list of extra objects to leave alone; options.silent skips the woosh. The returned function
-	puts back exactly what it hid.
+	options.keepBadges leaves the badges. Use options.hideSettingsIcon to hide the gear even
+	when keeping the multiplier badges. options.hideStats hides the stats too, options.keep
+	lists extra objects to leave alone, and options.silent skips the woosh.
 
 	Sliding: the HUD panels (MainGui's top-level frames and the panels next to the stats) slide
 	off the nearest screen edge instead of vanishing, with a woosh, and slide back in with a
@@ -48,6 +48,12 @@ function Shared.Menu(gui: Instance, name: string): GuiObject?
 	local holder = gui:FindFirstChild(MENU_HOLDER)
 	local found = (holder and holder:FindFirstChild(name)) or gui:FindFirstChild(name)
 	return if found and found:IsA("GuiObject") then found else nil
+end
+
+function Shared.IsBoothMenuOpen(gui: Instance): boolean
+	local sell = Shared.Menu(gui, "SellFrame")
+	local bait = Shared.Menu(gui, "FoodShopFrame")
+	return (sell ~= nil and sell.Visible) or (bait ~= nil and bait.Visible)
 end
 
 function Shared.Button(gui: Instance, name: string): GuiButton?
@@ -387,16 +393,19 @@ function Hold:Hide(
 		end
 	end
 	local stats = Shared.Stats(gui)
-	if stats and not opts.keepBadges and not opts.hideStats then
+	if stats and not opts.hideStats and (not opts.keepBadges or opts.hideSettingsIcon) then
 		for _, descendant in stats:GetDescendants() do
-			if descendant.Name == "Multiplier" and descendant:IsA("GuiObject") then
+			if not opts.keepBadges and descendant.Name == "Multiplier" and descendant:IsA("GuiObject") then
 				-- Track ownership changes even when a menu opens before the badge is bound.
 				if descendant:GetAttribute(STAT_BADGE_VISIBILITY) == nil then
 					descendant:SetAttribute(STAT_BADGE_VISIBILITY, false)
 				end
 				hide(descendant, true)
-			elseif descendant.Name == "SettingsIcon" then
-				hide(descendant)
+			elseif descendant.Name == "SettingsIcon" and descendant:IsA("GuiObject") then
+				if descendant:GetAttribute(STAT_BADGE_VISIBILITY) == nil then
+					descendant:SetAttribute(STAT_BADGE_VISIBILITY, descendant.Visible)
+				end
+				hide(descendant, true)
 			end
 		end
 	end
@@ -452,28 +461,48 @@ function Hold:Restore()
 	self.raised = nil
 end
 
--- Menus register how to close themselves; CloseMenus() closes every open one (a cast starting
--- calls it before hiding the HUD, so no menu's hold is left tangled with the cast's).
-local menuClosers: { () -> () } = {}
+-- A handoff closes the previous menu before the next one takes its HUD hold.
+-- Booths also close the fishing meter, which normally owns its own fade-out.
+type MenuCloseReason = "Booth"?
+local menuClosers: { (MenuCloseReason) -> () } = {}
 
-function Shared.OnCloseMenus(close: () -> ())
+function Shared.OnCloseMenus(close: (MenuCloseReason) -> ())
 	table.insert(menuClosers, close)
 end
 
-function Shared.CloseMenus()
+function Shared.CloseMenus(reason: MenuCloseReason)
 	for _, close in menuClosers do
-		local ok, err = pcall(close)
+		local ok, err = pcall(close, reason)
 		if not ok then
 			warn("[MainGuiLayout] closing a menu failed:", err)
 		end
 	end
 end
 
+local trainingActive = false
+local trainingChanged = Instance.new("BindableEvent")
+Shared.TrainingChanged = trainingChanged.Event
+
+function Shared.IsTraining(): boolean
+	return trainingActive
+end
+
+function Shared.SetTrainingActive(active: boolean)
+	if active == trainingActive then
+		return
+	end
+	trainingActive = active
+	if active then
+		Shared.CloseMenus()
+	end
+	trainingChanged:Fire(active)
+end
+
 -- One-off: hides the HUD around `menu` and returns a function that puts it back.
 function Shared.HideHud(
 	gui: Instance,
 	menu: GuiObject?,
-	options: { keepBadges: boolean?, hideStats: boolean?, keep: { Instance }?, silent: boolean? }?
+	options: { keepBadges: boolean?, hideSettingsIcon: boolean?, hideStats: boolean?, keep: { Instance }?, silent: boolean? }?
 ): () -> ()
 	local hold = Shared.NewHudHold()
 	hold:Hide(gui, menu, options)

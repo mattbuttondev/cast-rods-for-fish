@@ -18,6 +18,10 @@ local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForCh
 local VariantLabels = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("VariantLabels"))
 local AnnouncementConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Announcements"))
 
+local Effects = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("GlobalEffects"))
+
+local WormConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("RainbowWorms"))
+
 local function setCatchText(banner: GuiObject, name: string, value: string): TextLabel?
 	local label = banner:FindFirstChild(name, true)
 	if label and label:IsA("TextLabel") then
@@ -211,6 +215,64 @@ local function showLuckyCatch(username: string, key: string, oneIn: number)
 	end)
 end
 
+local BOOST_TEMPLATES = {
+	Luck = "LuckBoostAnnouncement",
+	Cash = "CashBoostAnnouncement",
+	Power = "PowerBoostAnnouncement",
+}
+local ADMIN_BANNER_TIME = 6
+
+local function showBoost(kind: string, multiplier: number, endsAt: number)
+	local template = BOOST_TEMPLATES[kind]
+	if not template or not Effects.ValidateMultiplier(multiplier) or endsAt <= workspace:GetServerTimeNow() then
+		return
+	end
+	local function configure(banner, close)
+		setCatchText(banner, "Boost", `{Effects.FormatMultiplier(multiplier)}x {kind:upper()}`)
+		local subtext = banner:FindFirstChild("Subtext", true)
+		if not (subtext and subtext:IsA("TextLabel")) then
+			return
+		end
+		local function refresh()
+			local seconds = math.ceil(endsAt - workspace:GetServerTimeNow())
+			if seconds <= 0 then
+				task.defer(close)
+				return
+			end
+			subtext.Text = string.format("FOR EVERYONE | %d:%02d LEFT", math.floor(seconds / 60), seconds % 60)
+		end
+		refresh()
+		local refreshThread = task.spawn(function()
+			while true do
+				task.wait(0.25)
+				refresh()
+			end
+		end)
+		banner.Destroying:Once(function()
+			task.cancel(refreshThread)
+		end)
+	end
+	local close = Notify.Announce(template, ADMIN_BANNER_TIME, configure)
+	if not close and kind == "Cash" then
+		Notify.Announce("CashBoostAnnouncment", ADMIN_BANNER_TIME, configure)
+	end
+end
+
+local function showRainbowWormGift(amount: any)
+	local quantity = WormConfig.ValidateGiftQuantity(if amount == nil then 1 else amount)
+	if not quantity then
+		return
+	end
+	Notify.Announce("RainbowWormGiftAnnouncement", ADMIN_BANNER_TIME, function(banner)
+		setCatchText(banner, "Boost", `{quantity}x {WormConfig.GiftLabel(quantity):upper()}`)
+		local panel = banner:FindFirstChild("Frame")
+		local gradient = panel and panel:FindFirstChildOfClass("UIGradient")
+		if gradient and gradient.Enabled then
+			animateGradientCycle(banner, { gradient }, 4)
+		end
+	end)
+end
+
 function Shared.OnStart()
 	local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
 	playerGui:WaitForChild("MessagesGui")
@@ -224,6 +286,15 @@ function Shared.OnStart()
 
 	local remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Notify")
 	remote.OnClientEvent:Connect(function(kind: any, text: any, sound: any, animated: any, speed: any, displayTime: any, styles: any)
+		if kind == "AdminBoost" then
+			if typeof(text) == "string" and typeof(sound) == "number" and typeof(animated) == "number" then
+				showBoost(text, sound, animated)
+			end
+			return
+		elseif kind == "RainbowWormGift" then
+			showRainbowWormGift(text)
+			return
+		end
 		if kind == "LuckyCatch" then
 			-- For this event the three payload fields are username, catch key, and one-in-N odds.
 			if typeof(text) == "string" and typeof(sound) == "string" and typeof(animated) == "number" then

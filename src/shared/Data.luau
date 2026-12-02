@@ -27,6 +27,8 @@ Local.Template = {
 	lastLeft = 0,
 	offlineEarnings = 0,
 	offlineSeconds = 0,
+	-- Paid double claims queued when no offline payout is available.
+	offlineDoubleCredits = 0,
 	-- Level (1+) and XP banked toward the next level (Scripts/Progression). Base power and the
 	-- XP a level needs are worked out from these, never stored. XP comes from training on your
 	-- plot's pad (Configs.TrainingZones), awarded by the server's Leveling service.

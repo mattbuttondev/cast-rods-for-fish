@@ -14,7 +14,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
-local Config = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Codes"))
+local Config = require(game:GetService("ServerStorage"):WaitForChild("RedeemCodes"))
 local Notifications = require(script.Parent:WaitForChild("Notifications"))
 local Overhead = require(script.Parent:WaitForChild("Overhead"))
 

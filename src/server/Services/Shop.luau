@@ -124,7 +124,7 @@ function Local.GrantPack(player: Player, pack): boolean
 	if pack.Multiplier then
 		local amount = PacksConfig.CashFor(pack, Plots.IncomeRate(data))
 		data.money(Local.Number(data, "money") + amount)
-		Notifications.Send(player, "Success", `+${NumberFormat.Abbreviate(amount)} cash!`, "None")
+		task.defer(Notifications.Send, player, "Success", `+${NumberFormat.Abbreviate(amount)} cash!`, "None")
 	elseif pack.TrainingMinutes then
 		local before = Leveling.GetPower(player)
 		local amount = PacksConfig.CappedXpFor(
@@ -138,12 +138,13 @@ function Local.GrantPack(player: Player, pack): boolean
 			return false -- rejected (shouldn't happen): leave the receipt for a retry
 		end
 		local gained = Leveling.GetPower(player) - before
-		Notifications.Send(player, "Success", `+{NumberFormat.Commas(gained)} Power!`, "None")
+		task.defer(Notifications.Send, player, "Success", `+{NumberFormat.Commas(gained)} Power!`, "None")
 	elseif pack.Worms then
 		data.rainbowWorms(math.max(0, Local.Number(data, "rainbowWorms")) + pack.Worms)
-		Notifications.Send(player, "Success", `+{pack.Worms} Rainbow Worms!`, "None")
+		task.defer(Notifications.Send, player, "Success", `+{pack.Worms} Rainbow Worms!`, "None")
 	else
 		warn(`[Shop] pack {pack.Card} grants nothing`)
+		return false
 	end
 	return true
 end

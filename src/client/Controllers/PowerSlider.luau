@@ -39,6 +39,7 @@ local Progression = require(Scripts:WaitForChild("Progression"))
 local NumberFormat = require(Scripts:WaitForChild("NumberFormat"))
 local FishingCreatures = require(Scripts:WaitForChild("FishingCreatures"))
 local MainGuiLayout = require(Scripts:WaitForChild("MainGuiLayout"))
+local MenuMovement = require(Scripts:WaitForChild("MenuMovement"))
 local StagesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Stages"))
 local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
@@ -116,7 +117,7 @@ function Local.Render()
 	local power = Local.Power()
 	local atMax = power >= high
 	if view.settingsIcon then
-		view.settingsIcon.Visible = high > low
+		MainGuiLayout.SetStatBadgeVisible(view.settingsIcon, high > low)
 	end
 	if isOpen and high <= low then
 		Local.SetOpen(false)
@@ -209,52 +210,6 @@ end
 -- controls (thumbstick, jump).
 local KEEP_GUIS = { BackpackGui = true, TouchGui = true }
 
--- On touch screens the movement thumbstick (TouchGui) covers the bottom-left corner and sits
--- above MainGui, so it took every touch on the slider. While the panel is open MainGui goes
--- above it (everything else on MainGui is hidden then, so the thumbstick still works
--- everywhere outside the panel).
-local raisedGui: ScreenGui? = nil
-local raisedFrom = 0
-local touchWatch: RBXScriptConnection? = nil
-
-function Local.RaiseAboveTouch(mainGui: ScreenGui)
-	local playerGui = mainGui.Parent
-	if not playerGui then
-		return
-	end
-	local function lift()
-		local touch = playerGui:FindFirstChild("TouchGui")
-		if not (touch and touch:IsA("ScreenGui")) then
-			return
-		end
-		if raisedGui ~= mainGui then
-			raisedGui = mainGui
-			raisedFrom = mainGui.DisplayOrder
-		end
-		if mainGui.DisplayOrder <= touch.DisplayOrder then
-			mainGui.DisplayOrder = touch.DisplayOrder + 1
-		end
-	end
-	lift()
-	-- The touch controls can be created (or rebuilt on respawn) while the panel is open.
-	touchWatch = playerGui.ChildAdded:Connect(function(child)
-		if child.Name == "TouchGui" then
-			task.defer(lift)
-		end
-	end)
-end
-
-function Local.LowerBelowTouch()
-	if touchWatch then
-		touchWatch:Disconnect()
-		touchWatch = nil
-	end
-	if raisedGui and raisedGui.Parent then
-		raisedGui.DisplayOrder = raisedFrom
-	end
-	raisedGui = nil
-end
-
 function Local.HideOthers(mainGui: Instance)
 	local view = ui
 	hudHold:Hide(mainGui, nil, { keepBadges = true, keep = if view then { view.panel } else nil })
@@ -282,24 +237,25 @@ end
 
 function Local.SetOpen(open: boolean)
 	local view = ui
-	if not view or open == isOpen then
+	if not view or open == isOpen or (open and MainGuiLayout.IsTraining()) then
 		return
 	end
-	isOpen = open
-	local mainGui = view.panel:FindFirstAncestorOfClass("ScreenGui")
 	if open then
 		chosen = read(Data.client.throwPower, 0)
+		MainGuiLayout.CloseMenus()
+	end
+	isOpen = open
+	if open then
 		view.panel.Visible = true
+		local mainGui = view.panel:FindFirstAncestorOfClass("ScreenGui")
 		if mainGui then
 			Local.HideOthers(mainGui)
-			Local.RaiseAboveTouch(mainGui :: ScreenGui)
 		end
 		Local.Render()
 	else
 		view.panel.Visible = false
 		Local.EndDrag()
 		Local.RestoreOthers()
-		Local.LowerBelowTouch()
 	end
 end
 
@@ -414,6 +370,7 @@ function Local.Bind(gui: Instance)
 		settingsIcon = if settingsIcon and settingsIcon:IsA("GuiObject") then settingsIcon else nil,
 	}
 	panel.Visible = false
+	MenuMovement.Watch(panel)
 	-- "Lands in:" reads before the stage name (both are authored at LayoutOrder 0).
 	local landsIn = stageRow and stageRow:FindFirstChild("Label")
 	local stageName = stageRow and stageRow:FindFirstChild("Value")
@@ -442,7 +399,11 @@ function Local.Bind(gui: Instance)
 		end)
 	end
 	if strength and strength:IsA("GuiButton") then
+		local plotFrame = MainGuiLayout.Menu(gui, "PlotFrame")
 		strength.Activated:Connect(function()
+			if (plotFrame and plotFrame.Visible) or MainGuiLayout.IsBoothMenuOpen(gui) then
+				return
+			end
 			if not isOpen and not TutorialGate.Check("PowerSlider") then
 				return
 			end

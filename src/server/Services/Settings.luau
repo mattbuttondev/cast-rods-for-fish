@@ -10,6 +10,8 @@ local Shared = {}
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
+local RateLimit = require(script.Parent.Parent.Utils.RateLimit)
+local allowRequest = RateLimit.new(8, 1)
 local Admin = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Admin"))
 
 -- key -> "volume" (number 0..1) | "toggle" (boolean)
@@ -46,6 +48,9 @@ function Local.EnsureRemote(name: string): RemoteEvent
 end
 
 function Local.OnSetSetting(player: Player, key: any, value: any)
+	if not allowRequest(player) then
+		return
+	end
 	if typeof(key) ~= "string" then
 		return
 	end

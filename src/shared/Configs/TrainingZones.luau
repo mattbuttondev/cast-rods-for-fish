@@ -46,7 +46,7 @@ Shared.XpMultiplierPerTier = 2
 -- While training, DoubleTapButton appears every BonusDelayMin..BonusDelayMax seconds and
 -- times out after BonusShowTime seconds, flashing for the last BonusFlashTime seconds.
 -- Tapping it awards BonusTicks training ticks at once and shows that award in purple.
--- The server refuses bonuses closer together than BonusMinGap seconds.
+-- The server enforces BonusMinGap as the minimum wait before opening another prompt.
 Shared.BonusDelayMin = 4
 Shared.BonusDelayMax = 6
 Shared.BonusShowTime = 7

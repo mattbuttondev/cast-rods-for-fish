@@ -21,6 +21,9 @@ local Shared = {}
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local GlobalEffects = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("GlobalEffects"))
+local GamepassesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Gamepasses"))
+local DOUBLE_CASH_ATTRIBUTE = GamepassesConfig.Attribute("DoubleCash")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
@@ -152,6 +155,7 @@ function Local.AtSellBooth(root: BasePart): boolean
 end
 
 function Local.Rows(): { Row }
+	local cashMultiplier = GlobalEffects.GetMultiplier("Cash")
 	local rows: { Row } = {}
 	local raw = Data.client.inventory()
 	if typeof(raw) ~= "table" then
@@ -162,7 +166,7 @@ function Local.Rows(): { Row }
 		local count = Local.CountOf(value)
 		if id and count > 0 then
 			local rate = FishingCreatures.MoneyPerSecond(id)
-			local price = FishingCreatures.SellPrice(id)
+			local price = FishingCreatures.SellPrice(id) * cashMultiplier
 			for _ = 1, count do
 				table.insert(rows, { id = id, rate = rate, price = price })
 			end
@@ -275,7 +279,8 @@ function Local.PaintCard(card: GuiObject, row: Row)
 	end
 	local income = details and Local.Label(details, "Income")
 	if income then
-		income.Text = Local.FormatRate(row.rate)
+		local ownsDoubleCash = Players.LocalPlayer:GetAttribute(DOUBLE_CASH_ATTRIBUTE) == true
+		GamepassesConfig.PaintCashIncome(income, Local.FormatRate(row.rate), ownsDoubleCash)
 	end
 	card:SetAttribute("CreatureId", row.id)
 	local image = Local.Find(card, "Image")
@@ -425,7 +430,7 @@ function Local.KeptFishing(name: string): boolean
 	return KEEP_FISHING[name] == true
 end
 
--- Leave FishingGui enabled so the admin panel can open from the top bar, and hide the rest of it.
+-- Keep the fishing screen for the top bar and hide its other panels.
 function Local.HideFishingChrome()
 	local playerGui = mainGui.Parent
 	local fishing = playerGui and playerGui:FindFirstChild("FishingGui")
@@ -465,6 +470,7 @@ function Local.SuppressOtherGuis()
 		local keep = child == mainGui
 			or child.Name == "BackpackGui"
 			or child.Name == "FishingGui"
+			or child.Name == "AdminGui"
 			or string.sub(child.Name, 1, 6) == "Topbar"
 			or MenuMovement.KeepScreenGui(child)
 		if child:IsA("ScreenGui") and not keep then
@@ -537,6 +543,8 @@ function Local.Open()
 	if open then
 		return
 	end
+	-- Release the current menu's HUD and GUI state before taking our own hold.
+	MainGuiLayout.CloseMenus("Booth")
 	open = true
 	Local.HideChrome()
 	Local.SuppressOtherGuis()
@@ -755,13 +763,15 @@ function Shared.OnStart()
 		scrolling.CanvasPosition = Vector2.new(0, nextY)
 	end)
 
-	Data.client.inventory.Changed(function()
+	local function refreshOffers()
 		Local.QueueRebuild()
-		-- Keep an open confirmation in step with the backpack (closes if it empties).
 		if Local.ConfirmAllOpen() then
 			Local.SetConfirmAll(true)
 		end
-	end)
+	end
+	Data.client.inventory.Changed(refreshOffers)
+	player:GetAttributeChangedSignal(DOUBLE_CASH_ATTRIBUTE):Connect(Local.QueueRebuild)
+	ReplicatedStorage:GetAttributeChangedSignal(GlobalEffects.Attribute("Cash")):Connect(refreshOffers)
 
 	-- Shops turn their own ScreenGui back on from Heartbeat. Forcing it off after that,
 	-- before the frame is drawn, keeps them hidden without a flicker.
@@ -781,7 +791,7 @@ function Shared.OnStart()
 			if open then
 				Local.Close()
 			end
-		elseif not dismissed then
+		elseif not dismissed and not MainGuiLayout.IsTraining() and not player:GetAttribute("CastingHere") then
 			-- Blocked during the tutorial: one error per visit (dismissed until they step out).
 			if TutorialGate.Check("SellShop") then
 				Local.Open()

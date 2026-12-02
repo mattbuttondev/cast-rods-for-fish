@@ -95,10 +95,13 @@ end
 
 -- Shows `frame` (ShopFrame or SupportFrame), or closes the menu when nil.
 function Local.Show(frame: GuiObject?)
-	if current == frame then
+	if current == frame or (frame and (MainGuiLayout.IsTraining() or MainGuiLayout.IsBoothMenuOpen(mainGui))) then
 		return
 	end
 	local wasOpen = current ~= nil
+	if frame and not wasOpen then
+		MainGuiLayout.CloseMenus()
+	end
 	if current then
 		current.Visible = false
 	end

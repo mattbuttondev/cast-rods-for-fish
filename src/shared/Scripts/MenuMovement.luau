@@ -96,7 +96,7 @@ local function update()
 
 	for gui, entry in lifted do
 		if not want[gui] then
-			-- Only undo our own change (Controllers/PowerSlider may have raised it since).
+			-- Only undo our own change if the display order is still the value we set.
 			if gui.Parent and gui.DisplayOrder == entry.to then
 				gui.DisplayOrder = entry.from
 			end

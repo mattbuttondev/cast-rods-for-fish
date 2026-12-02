@@ -1,7 +1,7 @@
 --[[
 	RainbowWorms (server)
 	Purchases add worms to the saved stock. Preparing a worm marks the current power meter
-	as ready. FishingServer spends one when it accepts the player's tap.
+	as ready. FishingServer spends one when it accepts the player's cast.
 ]]
 
 local Local = {}
@@ -16,7 +16,6 @@ local Config = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("R
 local Purchases = require(script.Parent:WaitForChild("Purchases"))
 
 local USE_COOLDOWN = 0.5
-local RECEIPT_SAVE_TIMEOUT = 10
 local lastUseAt: { [Player]: number } = {}
 local openMeters: { [Player]: Model } = {}
 
@@ -79,10 +78,12 @@ function Local.OnUse(player: Player)
 	Local.Prepare(player)
 end
 
+function Shared.IsPrepared(player: Player): boolean
+	return openMeters[player] == player.Character and player:GetAttribute(Config.ReadyAttribute) == true
+end
+
+-- FishingServer reserves eligibility when the meter closes and spends only on an accepted cast.
 function Shared.Consume(player: Player): boolean
-	if openMeters[player] ~= player.Character or player:GetAttribute(Config.ReadyAttribute) ~= true then
-		return false
-	end
 	local data = Data.server[player]
 	if not data then
 		return false
@@ -95,48 +96,28 @@ function Shared.Consume(player: Player): boolean
 	return true
 end
 
-local function ReceiptSaved(profile, purchaseId: string): boolean
-	local receipts = profile.LastSavedData.rainbowWormReceipts
-	return typeof(receipts) == "table" and receipts[purchaseId] == true
-end
-
-function Local.OnPurchase(player: Player, receipt): boolean
-	local purchaseId = receipt.PurchaseId
+function Shared.Grant(player: Player, quantity: number): boolean
 	local data = Data.server[player]
-	local profile = Data.server.Service:getProfile(player)
-	if typeof(purchaseId) ~= "string" or purchaseId == "" or not data or not profile or not profile:IsActive() then
+	if not data then
 		return false
 	end
-	if ReceiptSaved(profile, purchaseId) then
-		return true
-	end
+	data.rainbowWorms(Local.Count(data) + quantity)
+	return true
+end
 
-	-- ProfileStore saves the stock and the receipt ID together under its session lock.
-	local receipts = profile.Data.rainbowWormReceipts
-	if typeof(receipts) ~= "table" then
-		receipts = {}
-		profile.Data.rainbowWormReceipts = receipts
+local function grantPurchase(player: Player): boolean
+	if not Shared.Grant(player, 1) then
+		return false
 	end
-	if receipts[purchaseId] ~= true then
-		local newStock = Local.Count(data) + 1
-		receipts[purchaseId] = true
-		data.rainbowWorms(newStock)
-		Local.Prepare(player)
-	end
-
-	profile:Save()
-	local deadline = os.clock() + RECEIPT_SAVE_TIMEOUT
-	while not ReceiptSaved(profile, purchaseId) and profile:IsActive() and os.clock() < deadline do
-		task.wait(0.2)
-	end
-	return ReceiptSaved(profile, purchaseId)
+	task.defer(Local.Prepare, player)
+	return true
 end
 
 function Shared.OnStart()
 	Local.EnsureRemote("UseRainbowWorm").OnServerEvent:Connect(Local.OnUse)
 
 	if Config.ProductId ~= 0 then
-		Purchases.Register(Config.ProductId, Local.OnPurchase)
+		Purchases.Register(Config.ProductId, grantPurchase)
 	end
 
 	Players.PlayerRemoving:Connect(function(player: Player)

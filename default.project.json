@@ -37,6 +37,14 @@
       "$path": "src/server"
     },
 
+    "ServerStorage": {
+      "$className": "ServerStorage",
+      "$ignoreUnknownInstances": true,
+      "RedeemCodes": {
+        "$path": "src/studio/RedeemCodes.luau"
+      }
+    },
+
     "StarterPlayer": {
       "StarterPlayerScripts": {
         "$path": "src/client"

@@ -16,14 +16,33 @@ local Shared = {}
 -- Worms one use costs (shown in Price.UsePrice.Count).
 Shared.UseCost = 1
 
+-- Maximum quantity per player in one admin gift.
+Shared.MaxGiftQuantity = 1000
+
+function Shared.ValidateGiftQuantity(quantity: any): number?
+	if typeof(quantity) == "number" and quantity >= 1 and quantity <= Shared.MaxGiftQuantity and quantity % 1 == 0 then
+		return quantity
+	end
+	return nil
+end
+
+function Shared.GiftLabel(quantity: number): string
+	return if quantity == 1 then "Rainbow Worm" else "Rainbow Worms"
+end
+
 -- Replicated Player attribute for a worm prepared on the current power meter.
 Shared.ReadyAttribute = "RainbowWormReady"
 
 -- Power meter result on the boosted throw.
 Shared.ForcedPower = 20
 
--- Mutation and size rolls on the boosted throw (best of each is kept).
+-- On its own, a worm uses these rolls for mutation and size. With global Luck active,
+-- it adds this many complete catch rolls to the global boost's rolls.
 Shared.LuckRolls = 100
+
+function Shared.LuckWithBoost(globalLuck: number): number
+	return Shared.LuckRolls + (if globalLuck > 1 then globalLuck else 0)
+end
 
 -- Developer Product that buys one rainbow worm. 0 = the button says it's coming soon.
 Shared.ProductId = 3737319782

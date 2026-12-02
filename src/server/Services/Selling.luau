@@ -17,10 +17,12 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
+local ProfileSaves = require(script.Parent.Parent.Utils.ProfileSaves)
 local FishingCreatures = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("FishingCreatures"))
 local FishingServer = require(ServerScriptService:WaitForChild("Services"):WaitForChild("FishingServer"))
 local Notifications = require(ServerScriptService:WaitForChild("Services"):WaitForChild("Notifications"))
 local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
+local GlobalEffects = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("GlobalEffects"))
 
 local REQUEST_COOLDOWN = 0.12
 Local.LastRequest = {} :: { [Player]: number }
@@ -34,13 +36,6 @@ function Local.Pay(data, amount: number)
 		money = 0
 	end
 	data.money(money + amount)
-end
-
-function Local.Save(player: Player)
-	local profile = Data.server.Service:getProfile(player)
-	if profile then
-		profile:Save()
-	end
 end
 
 -- Returns what it paid (nil if nothing was sold).
@@ -58,7 +53,7 @@ function Local.SellOne(player: Player, data, creatureId: any): number?
 	end
 	data.inventory[id](count - 1)
 	FishingServer.SyncCreatureTool(player, id, count - 1)
-	local price = FishingCreatures.SellPrice(id)
+	local price = FishingCreatures.SellPrice(id) * GlobalEffects.GetMultiplier("Cash")
 	Local.Pay(data, price)
 	return price
 end
@@ -81,6 +76,7 @@ function Local.SellAll(player: Player, data): number?
 			sold = true
 		end
 	end
+	total *= GlobalEffects.GetMultiplier("Cash")
 	Local.Pay(data, total)
 	return if sold then total else nil
 end
@@ -106,7 +102,7 @@ function Local.OnRequest(player: Player, action: any, creatureId: any)
 		earned = Local.SellAll(player, data)
 	end
 	if earned then
-		Local.Save(player)
+		ProfileSaves.Request(player)
 		Notifications.Send(player, "Success", `Sold for ${NumberFormat.Abbreviate(earned)}!`, "Purchase")
 	end
 end

@@ -26,6 +26,9 @@
 
 		local close = Notify.Announce("NewBaitAnnouncement", 10, function(banner, close) ... end)
 
+	Boosts and Rainbow Worm gifts share one slot. A new one immediately removes the previous
+	banner and restarts a running lucky-catch cooldown. Only the latest is kept during a cast.
+
 	Plot, Zone, and Bait announcements are skipped during the tutorial.
 
 	Nothing pops up during a cast (Scripts/CastGate: power meter up, throw, catch cinematic).
@@ -52,6 +55,17 @@ local MESSAGES_GUI = "MessagesGui" -- the banners' own ScreenGui ...
 local MESSAGES_HOLDER = "MessageFrame" -- ... and the frame in it (older places: MainGui.MessageFrame)
 local TEMPLATES = { Success = "SuccessMessage", Error = "ErrorMessage", Notice = "NoticeMessage", Generic = "GenericMessage" }
 local ANNOUNCEMENTS = { "NewBaitAnnouncement", "NewZoneAnnouncement", "NewPlotAnnouncement", "OfflineEarningsReminder" }
+local ADMIN_ANNOUNCEMENTS = {
+	LuckBoostAnnouncement = true,
+	CashBoostAnnouncement = true,
+	CashBoostAnnouncment = true,
+	PowerBoostAnnouncement = true,
+	RainbowWormGiftAnnouncement = true,
+}
+local ADMIN_SLOT = "AdminAnnouncement"
+for name in ADMIN_ANNOUNCEMENTS do
+	table.insert(ANNOUNCEMENTS, name)
+end
 local TUTORIAL_HIDDEN_ANNOUNCEMENTS = {
 	NewBaitAnnouncement = true,
 	NewZoneAnnouncement = true,
@@ -90,6 +104,7 @@ local queue: { { kind: string, text: string, sound: string?, announcement: Annou
 local order = 0
 local announceTemplates: { [string]: GuiObject } = {}
 local announcing: { [string]: () -> () } = {} -- showing announcement -> its close function
+local activeAdminSlot: Frame? = nil
 
 -- Held during a cast (see the header), in the order they came; kept across Init.
 type Held =
@@ -369,26 +384,51 @@ function Shared.Announce(name: string, duration: number, configure: ((GuiObject,
 	if TUTORIAL_HIDDEN_ANNOUNCEMENTS[name] and TutorialGate.InTutorial() then
 		return nil
 	end
+	local key = name
+	if ADMIN_ANNOUNCEMENTS[name] then
+		if not (Shared.Init() and announceTemplates[name]) then
+			return nil
+		end
+		key = ADMIN_SLOT
+		local queued = heldAnnounce[key]
+		if queued then
+			queued.dropped = true
+			heldAnnounce[key] = nil
+		end
+		if activeAdminSlot then
+			activeAdminSlot:Destroy()
+			activeAdminSlot = nil
+		end
+		local now = os.clock()
+		if nextCatchAnnouncementAt > now then
+			nextCatchAnnouncementAt = now + AnnouncementConfig.CatchCooldown
+			if catchCooldownTimer then
+				task.cancel(catchCooldownTimer)
+				catchCooldownTimer = nil
+			end
+			releaseCatchAnnouncement()
+		end
+	end
 	if not CastGate.IsCasting() then
 		return announceNow(name, duration, configure)
 	end
 	if not (Shared.Init() and announceTemplates[name]) then
 		return nil
 	end
-	local previous = heldAnnounce[name]
+	local previous = heldAnnounce[key]
 	if previous then
 		previous.dropped = true
 	end
 	local entry = { kind = "Announce", name = name, duration = duration, configure = configure, dropped = false, close = nil }
-	heldAnnounce[name] = entry
+	heldAnnounce[key] = entry
 	table.insert(held, entry)
 	return function()
 		if entry.close then
 			entry.close()
 		else
 			entry.dropped = true
-			if heldAnnounce[name] == entry then
-				heldAnnounce[name] = nil
+			if heldAnnounce[key] == entry then
+				heldAnnounce[key] = nil
 			end
 		end
 	end
@@ -429,7 +469,8 @@ announceNow = function(name: string, duration: number, configure: ((GuiObject, (
 	if not (template and holder) then
 		return nil
 	end
-	local previous = announcing[name]
+	local key = if ADMIN_ANNOUNCEMENTS[name] then ADMIN_SLOT else name
+	local previous = announcing[key]
 	if previous then
 		previous()
 	end
@@ -452,9 +493,9 @@ announceNow = function(name: string, duration: number, configure: ((GuiObject, (
 	banner.Visible = true
 
 	local dismissButton: TextButton? = nil
-	if isCatch then
+	if isCatch or key == ADMIN_SLOT then
 		local button = Instance.new("TextButton")
-		button.Name = "DismissCatch"
+		button.Name = if isCatch then "DismissCatch" else "DismissAnnouncement"
 		button.Size = UDim2.fromScale(1, 1)
 		button.BackgroundTransparency = 1
 		button.Text = ""
@@ -475,8 +516,8 @@ announceNow = function(name: string, duration: number, configure: ((GuiObject, (
 		if dismissButton then
 			dismissButton.Visible = false
 		end
-		if announcing[name] == close then
-			announcing[name] = nil
+		if announcing[key] == close then
+			announcing[key] = nil
 		end
 		if slot.Parent then
 			if isCatch then
@@ -490,7 +531,7 @@ announceNow = function(name: string, duration: number, configure: ((GuiObject, (
 			end
 		end
 	end
-	announcing[name] = close
+	announcing[key] = close
 	if dismissButton then
 		dismissButton.Activated:Connect(close)
 	end
@@ -514,6 +555,14 @@ announceNow = function(name: string, duration: number, configure: ((GuiObject, (
 	end
 	banner.Parent = slot
 	slot.Parent = holder
+	if ADMIN_ANNOUNCEMENTS[name] then
+		activeAdminSlot = slot
+		slot.Destroying:Once(function()
+			if activeAdminSlot == slot then
+				activeAdminSlot = nil
+			end
+		end)
+	end
 	if isCatch then
 		TweenService:Create(banner, CATCH_SLIDE_IN, { Position = CATCH_CENTER }):Play()
 		local icon = banner:FindFirstChild("Icon")

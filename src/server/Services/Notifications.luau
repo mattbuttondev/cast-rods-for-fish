@@ -54,6 +54,14 @@ function Shared.BroadcastGeneric(text: string, animated: boolean, speed: string,
 	getRemote():FireAllClients("Generic", text, nil, animated, speed, displayTime, styles)
 end
 
+function Shared.AnnounceBoost(player: Player, effect: string, multiplier: number, endsAt: number)
+	getRemote():FireClient(player, "AdminBoost", effect, multiplier, endsAt)
+end
+
+function Shared.AnnounceRainbowWormGift(player: Player, quantity: number)
+	getRemote():FireClient(player, "RainbowWormGift", quantity)
+end
+
 function Shared.AnnounceLuckyCatch(catcher: Player, key: string)
 	local oneIn = FishingCreatures.RevealOdds(key)
 	local tier = AnnouncementConfig.LuckyCatchTier(oneIn)

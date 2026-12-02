@@ -7,9 +7,7 @@
 	with PadTarget; the owner's client only counts itself attached once PadSession matches
 	its latest request, so a stale reply can't confuse it.
 	"Leave" (the player jumped or pressed STOP), drifting off the pad, dying or respawning clears it.
-	"Bonus" (tapped the pop-up x2 button) pays XpFor(tier) * BonusTicks once, no more often than
-	BonusMinGap seconds. Every XP gain is sent back to the player for the "+XP" pop-ups:
-	("Xp", xp) for each training tick, ("Bonus", xp) for a tap bonus.
+	The server opens and expires each bonus prompt and accepts one matching claim.
 	While attached, the player earns Configs.TrainingZones.XpFor(zone tier) XP every
 	XpInterval seconds, paid by the server's clock through Leveling.AwardXp (multipliers,
 	validation, level-ups). Clients only ask to Enter/Leave; they never send XP.
@@ -25,18 +23,21 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local TrainingPadSpots = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TrainingPadSpots"))
 local Leveling = require(script.Parent:WaitForChild("Leveling"))
+local GlobalEffects = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("GlobalEffects"))
 local TrainingZonesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("TrainingZones"))
 
 local TARGET_ATTRIBUTE = "PadTarget"
 local SESSION_ATTRIBUTE = "PadSession"
 local BONUS_UNTIL_ATTRIBUTE = "PadBonusUntil"
+local BONUS_WINDOW_ATTRIBUTE = "PadBonusWindow"
 local BONUS_EFFECT_DURATION = 0.75
 local ENTER_COOLDOWN = 0.2 -- the client re-sends every 0.5s while waiting
 local ENTER_MARGIN = 3 -- slack for latency (the server sees the root a little behind the client)
 local DRIFT_LIMIT = 6 -- further than this from the stand (teleported, flung) and the pad is freed
 
 Local.Occupant = {} :: { [Instance]: Player } -- pad key (plot) -> player on it
-Local.OnPad = {} :: { [Player]: { key: Instance, stand: Vector3, nextXpAt: number, lastBonus: number } }
+type TrainingSession = { key: Instance, stand: Vector3, nextXpAt: number, nextBonusAt: number, bonusUntil: number? }
+Local.OnPad = {} :: { [Player]: TrainingSession }
 Local.LastEnter = {} :: { [Player]: number }
 
 function Local.Clear(player: Player)
@@ -52,6 +53,7 @@ function Local.Clear(player: Player)
 		character:SetAttribute(TARGET_ATTRIBUTE, nil)
 		character:SetAttribute(SESSION_ATTRIBUTE, nil)
 		character:SetAttribute(BONUS_UNTIL_ATTRIBUTE, nil)
+		character:SetAttribute(BONUS_WINDOW_ATTRIBUTE, nil)
 	end
 end
 
@@ -96,7 +98,7 @@ function Local.Enter(player: Player, pad: any, session: any)
 		key = key,
 		stand = stand.Position,
 		nextXpAt = os.clock() + Local.XpInterval(),
-		lastBonus = os.clock(),
+		nextBonusAt = workspace:GetServerTimeNow() + Local.BonusDelay(),
 	}
 	character:SetAttribute(TARGET_ATTRIBUTE, TrainingPadSpots.GetTarget(pad))
 	character:SetAttribute(SESSION_ATTRIBUTE, session)
@@ -109,38 +111,54 @@ end
 
 -- XP (and any level-ups) go through Leveling, which applies multipliers and validates.
 function Local.AwardXp(player: Player, amount: number)
-	local awarded = Leveling.AwardXp(player, amount)
+	local awarded = Leveling.AwardXp(player, amount * GlobalEffects.GetMultiplier("Power"))
 	if awarded > 0 and Local.Remote then
 		Local.Remote:FireClient(player, "Xp", awarded)
 	end
 end
 
--- The tap bonus: only while on the pad, and rate-limited by the server's clock.
-function Local.Bonus(player: Player)
+function Local.BonusDelay(): number
+	local low = math.max(TrainingZonesConfig.BonusDelayMin, TrainingZonesConfig.BonusMinGap)
+	local high = math.max(low, TrainingZonesConfig.BonusDelayMax)
+	return low + math.random() * (high - low)
+end
+
+function Local.TrainingCharacter(player: Player, entry: TrainingSession): Model?
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not root or not root:IsA("BasePart") or not humanoid or humanoid.Health <= 0
+		or entry.key:GetAttribute("OwnerUserId") ~= player.UserId
+		or not ((root.Position - entry.stand).Magnitude <= DRIFT_LIMIT)
+	then
+		return nil
+	end
+	return character
+end
+
+function Local.CloseBonus(character: Model, entry: TrainingSession, now: number)
+	entry.bonusUntil = nil
+	entry.nextBonusAt = now + Local.BonusDelay()
+	character:SetAttribute(BONUS_WINDOW_ATTRIBUTE, nil)
+end
+
+function Local.Bonus(player: Player, window: any)
 	local entry = Local.OnPad[player]
-	if not entry then
+	local now = workspace:GetServerTimeNow()
+	if not entry or not entry.bonusUntil or window ~= entry.bonusUntil or now >= entry.bonusUntil then
 		return
 	end
-	local now = os.clock()
-	local gap = TrainingZonesConfig.BonusMinGap
-	if typeof(gap) ~= "number" then
-		gap = 2.5
-	end
-	if now - entry.lastBonus < gap then
+	local character = Local.TrainingCharacter(player, entry)
+	if not character then
+		Local.Clear(player)
 		return
 	end
-	entry.lastBonus = now
-	local ticks = TrainingZonesConfig.BonusTicks
-	local base = TrainingZonesConfig.XpFor(entry.key:GetAttribute("ZoneTier")) * (if typeof(ticks) == "number" then ticks else 1)
-	local awarded = Leveling.AwardXp(player, base)
+	Local.CloseBonus(character, entry, now)
+	local base = TrainingZonesConfig.XpFor(entry.key:GetAttribute("ZoneTier")) * TrainingZonesConfig.BonusTicks
+	local awarded = Leveling.AwardXp(player, base * GlobalEffects.GetMultiplier("Power"))
 	if awarded > 0 then
-		local character = player.Character
-		if character then
-			character:SetAttribute(BONUS_UNTIL_ATTRIBUTE, workspace:GetServerTimeNow() + BONUS_EFFECT_DURATION)
-		end
-		if Local.Remote then
-			Local.Remote:FireClient(player, "Bonus", awarded)
-		end
+		character:SetAttribute(BONUS_UNTIL_ATTRIBUTE, now + BONUS_EFFECT_DURATION)
+		Local.Remote:FireClient(player, "Bonus", awarded)
 	end
 end
 
@@ -153,7 +171,7 @@ function Local.OnRequest(player: Player, action: any, pad: any, session: any)
 	elseif action == "Leave" then
 		Local.Clear(player)
 	elseif action == "Bonus" then
-		Local.Bonus(player)
+		Local.Bonus(player, pad)
 	end
 end
 
@@ -210,20 +228,25 @@ function Shared.OnStart()
 		while true do
 			task.wait(1 / 30)
 			local now = os.clock()
+			local serverNow = workspace:GetServerTimeNow()
 			for player, entry in Local.OnPad do
-				local character = player.Character
-				local root = character and character:FindFirstChild("HumanoidRootPart")
-				local owns = entry.key:GetAttribute("OwnerUserId") == player.UserId
-				if
-					not owns
-					or not root
-					or not root:IsA("BasePart")
-					or (root.Position - entry.stand).Magnitude > DRIFT_LIMIT
-				then
+				local character = Local.TrainingCharacter(player, entry)
+				if not character then
 					Local.Clear(player)
-				elseif now >= entry.nextXpAt then
+					continue
+				end
+				if now >= entry.nextXpAt then
 					entry.nextXpAt += Local.XpInterval()
 					Local.AwardXp(player, TrainingZonesConfig.XpFor(entry.key:GetAttribute("ZoneTier")))
+				end
+				if entry.bonusUntil then
+					if serverNow >= entry.bonusUntil then
+						Local.CloseBonus(character, entry, serverNow)
+					end
+				elseif serverNow >= entry.nextBonusAt then
+					local expiresAt = serverNow + TrainingZonesConfig.BonusShowTime
+					entry.bonusUntil = expiresAt
+					character:SetAttribute(BONUS_WINDOW_ATTRIBUTE, expiresAt)
 				end
 			end
 		end

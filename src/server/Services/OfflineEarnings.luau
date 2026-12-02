@@ -92,11 +92,16 @@ function Local.Pay(player: Player, multiplier: number): number
 		return 0
 	end
 	local pending = Local.Number(data, "offlineEarnings")
-	data.offlineEarnings(0)
-	data.offlineSeconds(0)
+	local credits = Local.Number(data, "offlineDoubleCredits")
 	if pending <= 0 then
 		return 0
 	end
+	if multiplier == 1 and credits >= 1 then
+		data.offlineDoubleCredits(credits - 1)
+		multiplier = 2
+	end
+	data.offlineEarnings(0)
+	data.offlineSeconds(0)
 	local paid = pending * multiplier
 	data.money(Local.Number(data, "money") + paid)
 	return paid
@@ -127,10 +132,13 @@ function Shared.OnStart()
 
 	if Config.DoubleProductId ~= 0 then
 		Purchases.Register(Config.DoubleProductId, function(player: Player): boolean
-			if not Data.server[player] then
-				return false -- data not loaded: Roblox retries the receipt later
+			local data = Data.server[player]
+			if not data then
+				return false
 			end
-			Local.Pay(player, 2)
+			if Local.Pay(player, 2) == 0 then
+				data.offlineDoubleCredits(Local.Number(data, "offlineDoubleCredits") + 1)
+			end
 			return true
 		end)
 	end

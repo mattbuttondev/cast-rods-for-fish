@@ -584,9 +584,16 @@ function Local.SyncIcon()
 end
 
 function Local.SetOpen(on: boolean)
-	if isOpen == on then
+	if isOpen == on or (on and MainGuiLayout.IsTraining()) then
 		Local.SyncIcon()
 		return
+	end
+	if on and MainGuiLayout.IsBoothMenuOpen(mainGui) then
+		Local.SyncIcon()
+		return
+	end
+	if on then
+		MainGuiLayout.CloseMenus()
 	end
 	isOpen = on
 	if on then

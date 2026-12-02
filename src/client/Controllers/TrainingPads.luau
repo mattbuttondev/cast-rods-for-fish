@@ -27,6 +27,7 @@ local Scripts = ReplicatedStorage:WaitForChild("Scripts")
 local FishingCast = require(Scripts:WaitForChild("FishingCast"))
 local TrainingPadSpots = require(Scripts:WaitForChild("TrainingPadSpots"))
 local BackpackGate = require(Scripts:WaitForChild("BackpackGate"))
+local MainGuiLayout = require(Scripts:WaitForChild("MainGuiLayout"))
 local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local ATTRIBUTE = "PadTarget"
@@ -279,6 +280,7 @@ function Local.Enter(pad: BasePart, humanoid: Humanoid, root: BasePart)
 	local state = Local.State
 	humanoid:UnequipTools()
 	BackpackGate.Hide("training")
+	MainGuiLayout.SetTrainingActive(true)
 	Local.Lock(humanoid)
 	state.waitRelease = Local.JumpHeld()
 	Local.SetJumpBlocked(state.waitRelease)
@@ -318,6 +320,7 @@ function Local.Leave(toPath: boolean?)
 	state.mustStepOff = true
 	Local.Unlock()
 	BackpackGate.Show("training")
+	MainGuiLayout.SetTrainingActive(false)
 	Local.Remote:FireServer("Leave")
 	local character = player.Character
 	if character then
@@ -405,6 +408,7 @@ function Local.OnCharacterAdded()
 	state.saved = nil
 	state.humanoid = nil
 	BackpackGate.Show("training")
+	MainGuiLayout.SetTrainingActive(false)
 end
 
 -- Leave the pad as if jumping off (the levelling HUD's STOP button).
@@ -415,9 +419,9 @@ function Shared.Stop()
 end
 
 -- Ask the server for the tap bonus (levelling HUD); it checks we're on the pad.
-function Shared.RequestBonus()
+function Shared.RequestBonus(window: number)
 	if Local.Remote and Local.State.pad then
-		Local.Remote:FireServer("Bonus")
+		Local.Remote:FireServer("Bonus", window)
 	end
 end
 

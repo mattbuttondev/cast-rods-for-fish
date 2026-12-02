@@ -400,7 +400,7 @@ function Local.KeptFishing(name: string): boolean
 	return KEEP_FISHING[name] == true
 end
 
--- Leave FishingGui enabled so the admin panel can open from the top bar, and hide the rest of it.
+-- Keep the fishing screen for the top bar and hide its other panels.
 function Local.HideFishingChrome()
 	local playerGui = mainGui.Parent
 	local fishing = playerGui and playerGui:FindFirstChild("FishingGui")
@@ -440,6 +440,7 @@ function Local.SuppressOtherGuis()
 		local keep = child == mainGui
 			or child.Name == "BackpackGui"
 			or child.Name == "FishingGui"
+			or child.Name == "AdminGui"
 			or string.sub(child.Name, 1, 6) == "Topbar"
 			or MenuMovement.KeepScreenGui(child)
 		if child:IsA("ScreenGui") and not keep then
@@ -466,6 +467,8 @@ function Local.Open()
 	if shop.Visible then
 		return
 	end
+	-- Release the previous menu's HUD and GUI state before taking our own hold.
+	MainGuiLayout.CloseMenus("Booth")
 	Local.HideChrome()
 	Local.SuppressOtherGuis()
 	Local.HideFishingChrome()
@@ -649,7 +652,7 @@ function Shared.OnStart()
 			if shop.Visible then
 				Local.Close()
 			end
-		elseif not dismissed then
+		elseif not dismissed and not MainGuiLayout.IsTraining() and not player:GetAttribute("CastingHere") then
 			-- Blocked during the tutorial until its bait step: one error per visit.
 			if TutorialGate.Check("BaitShop") then
 				Local.Open()

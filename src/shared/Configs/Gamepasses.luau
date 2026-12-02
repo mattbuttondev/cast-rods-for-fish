@@ -30,6 +30,24 @@ Shared.Passes = {
 	},
 }
 
+local DOUBLE_CASH_COLOR = "#FFDC45"
+Shared.DoubleCashSuffix = ` <font color="{DOUBLE_CASH_COLOR}">(x2)</font>`
+
+function Shared.PaintCashIncome(label: TextLabel, rate: string, ownsDoubleCash: boolean)
+	-- Use the template's green on the rate without tinting the yellow multiplier.
+	local gradient = label:FindFirstChildOfClass("UIGradient")
+	if gradient then
+		gradient.Enabled = not ownsDoubleCash
+	end
+	label.RichText = ownsDoubleCash
+	if ownsDoubleCash then
+		local green = if gradient then gradient.Color.Keypoints[1].Value:ToHex() else "78E65A"
+		label.Text = `<font color="#{green}">{rate}</font>` .. Shared.DoubleCashSuffix
+	else
+		label.Text = rate
+	end
+end
+
 -- Player attribute the server sets to true once the player owns `key`.
 function Shared.Attribute(key: string): string
 	return "Owns" .. key

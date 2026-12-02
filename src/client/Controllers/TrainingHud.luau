@@ -71,6 +71,7 @@ Local.Training = false
 Local.LastLevel = 1
 Local.TapToken = 0 -- bumps whenever the tap button's schedule restarts
 Local.Tapped = false -- the showing button has been tapped (bursting)
+Local.BonusWindow = nil :: number?
 Local.TapShow = 0 -- counts each time the button pops up (one wiggle loop per showing)
 Local.AnnounceToken = 0
 
@@ -264,57 +265,42 @@ function Local.SetTapAlpha(ui: Ui, alpha: number)
 	end
 end
 
--- Waits a random delay, pops the button up somewhere in the Zone, and if it isn't tapped it
--- flashes for the last BonusFlashTime seconds of BonusShowTime and disappears. Repeats while
--- training. A tap (or leaving) restarts the schedule.
-function Local.ScheduleTap()
+-- The server supplies a single prompt and its expiry.
+function Local.ShowTap(window: number)
+	local ui = Local.Ui
+	local tap = ui and ui.tap
+	if not (ui and tap) then
+		return
+	end
 	Local.TapToken += 1
 	local token = Local.TapToken
-	Local.HideTap()
-	task.spawn(function()
-		while Local.Training and token == Local.TapToken do
-			local low = TrainingZonesConfig.BonusDelayMin or 3
-			local high = math.max(TrainingZonesConfig.BonusDelayMax or 6, low)
-			task.wait(low + math.random() * (high - low))
-			if not Local.Training or token ~= Local.TapToken then
-				return
-			end
-			local ui = Local.Ui
-			local tap = ui and ui.tap
-			if not (ui and tap) then
-				return
-			end
-			if ui.zone then
-				local zone = ui.zone.AbsoluteSize
-				tap.Position = Local.ToScale(zone, Local.PickSpot(zone, Local.TapSize(ui)))
-			end
-			Local.Tapped = false
-			tap.Rotation = 0
-			Local.TapShow += 1
-			Local.Wiggle(tap, token, Local.TapShow)
-			Local.SetTapAlpha(ui, 0)
-			tap.Visible = true
-			if ui.tapScale then
-				ui.tapScale.Scale = 0.3
-				TweenService:Create(ui.tapScale, POP_IN, { Scale = 1 }):Play()
-			end
+	if ui.zone then
+		local zone = ui.zone.AbsoluteSize
+		tap.Position = Local.ToScale(zone, Local.PickSpot(zone, Local.TapSize(ui)))
+	end
+	Local.Tapped = false
+	tap.Rotation = 0
+	Local.TapShow += 1
+	Local.Wiggle(tap, token, Local.TapShow)
+	Local.SetTapAlpha(ui, 0)
+	tap.Visible = true
+	if ui.tapScale then
+		ui.tapScale.Scale = 0.3
+		TweenService:Create(ui.tapScale, POP_IN, { Scale = 1 }):Play()
+	end
 
-			local showTime = TrainingZonesConfig.BonusShowTime or 4
-			local flashTime = math.clamp(TrainingZonesConfig.BonusFlashTime or 1.5, 0, showTime)
-			task.wait(showTime - flashTime)
-			-- Timing out: blink, faster towards the end (still tappable while it blinks).
-			local flashStart = os.clock()
-			local dim = false
-			while token == Local.TapToken and os.clock() - flashStart < flashTime do
-				dim = not dim
-				Local.SetTapAlpha(ui, if dim then 0.75 else 0)
-				local left = 1 - (os.clock() - flashStart) / flashTime
-				task.wait(FLASH_STEP_FAST + (FLASH_STEP_SLOW - FLASH_STEP_FAST) * left)
-			end
-			if token ~= Local.TapToken then
-				return
-			end
-			Local.SetTapAlpha(ui, 0)
+	task.spawn(function()
+		local flashTime = TrainingZonesConfig.BonusFlashTime
+		task.wait(math.max(0, window - workspace:GetServerTimeNow() - flashTime))
+		local dim = false
+		local remaining = window - workspace:GetServerTimeNow()
+		while token == Local.TapToken and remaining > 0 and flashTime > 0 do
+			dim = not dim
+			Local.SetTapAlpha(ui, if dim then 0.75 else 0)
+			task.wait(FLASH_STEP_FAST + (FLASH_STEP_SLOW - FLASH_STEP_FAST) * math.clamp(remaining / flashTime, 0, 1))
+			remaining = window - workspace:GetServerTimeNow()
+		end
+		if token == Local.TapToken then
 			Local.HideTap()
 		end
 	end)
@@ -394,25 +380,23 @@ end
 
 function Local.OnTap()
 	local ui = Local.Ui
-	if not (Local.Training and ui and ui.tap and ui.tap.Visible) or Local.Tapped then
+	local window = Local.BonusWindow
+	if not window or workspace:GetServerTimeNow() >= window
+		or not (Local.Training and ui and ui.tap and ui.tap.Visible) or Local.Tapped then
 		return
 	end
 	Local.Tapped = true
 	Local.TapToken += 1 -- stops the timeout / flashing
 	local token = Local.TapToken
 	Local.SetTapAlpha(ui, 0)
-	TrainingPads.RequestBonus()
+	TrainingPads.RequestBonus(window)
 	Local.PlaySound("RevealSparkle", 0.35)
 	Local.PlayTapBurst(ui)
 	task.delay(TAP_BURST_TIME, function()
 		if token ~= Local.TapToken then
 			return
 		end
-		if Local.Training then
-			Local.ScheduleTap() -- hides the button and starts the next wait
-		else
-			Local.HideTap()
-		end
+		Local.HideTap()
 	end)
 end
 
@@ -562,8 +546,8 @@ function Local.SetTraining(on: boolean)
 			ui.frame.Visible = true
 			Local.Paint(false)
 		end
-		Local.ScheduleTap()
 	else
+		Local.BonusWindow = nil
 		Local.TapToken += 1
 		Local.AnnounceToken += 1
 		if ui then
@@ -601,7 +585,21 @@ function Shared.OnStart()
 			local ui = Local.GetUi()
 			if ui then
 				ui.frame.Visible = true
+				if not Local.Tapped then
+					Local.BonusWindow = nil
+				end
 			end
+		end
+		local character = player.Character
+		local window = character and character:GetAttribute("PadBonusWindow")
+		if Local.Training and typeof(window) == "number" and window ~= Local.BonusWindow
+			and window > workspace:GetServerTimeNow() and Local.Ui and Local.Ui.tap then
+			Local.BonusWindow = window
+			Local.ShowTap(window)
+		elseif window == nil and Local.BonusWindow and not Local.Tapped then
+			Local.BonusWindow = nil
+			Local.TapToken += 1
+			Local.HideTap()
 		end
 	end)
 end

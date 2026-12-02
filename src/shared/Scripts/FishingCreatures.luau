@@ -390,27 +390,33 @@ function Shared.BaitOdds(baitId: string?, stage: number, depth: number?, who: an
 	return odds
 end
 
--- Picks which creature bites in `stage` (casts only catch what lives where the bobber lands).
--- The equipped bait `baitId` aims at one of the stage's Index ranks and the odds fall off
--- either side of it (Configs.Baits: AimRank / RankWeight); `depth` caps the rank and `who`'s
--- recent catches are less likely (see BaitOdds). Returns the selected Id and its odds table.
+-- An independent bite per call, using the same bait, depth and recent-catch odds for the cast.
+function Shared.BaitRoller(baitId: string?, stage: number, depth: number?, who: any?): (() -> string?, { [string]: number })
+	local odds = Shared.BaitOdds(baitId, stage, depth, who)
+	local ranks = Shared.StageRanks(stage)
+	return function()
+		local roll, last = math.random(), nil
+		for _, entry in ranks do
+			local chance = odds[entry.Id]
+			if chance then
+				last = entry.Id
+				roll -= chance
+				if roll <= 0 then
+					return entry.Id
+				end
+			end
+		end
+		return last
+	end, odds
+end
+
+-- Picks which creature bites in `stage`; returns the selected Id and its odds table.
 function Shared.Pick(baitId: string?, stage: number?, depth: number?, who: any?): (string?, { [string]: number })
 	if typeof(stage) ~= "number" then
 		return nil, {}
 	end
-	local odds = Shared.BaitOdds(baitId, stage, depth, who)
-	local roll, last = math.random(), nil
-	for _, entry in Shared.StageRanks(stage) do
-		local chance = odds[entry.Id]
-		if chance then
-			last = entry.Id
-			roll -= chance
-			if roll <= 0 then
-				return entry.Id, odds
-			end
-		end
-	end
-	return last, odds
+	local bite, odds = Shared.BaitRoller(baitId, stage, depth, who)
+	return bite(), odds
 end
 
 function Shared.Exists(id: string): boolean
@@ -458,7 +464,7 @@ function Shared.RevealOdds(key: string): number
 	return math.max(1, math.round(CreatureVariants.OddsMultiplier(key)))
 end
 
--- Legacy species-weighted score. Actual species probabilities for a cast come from BaitOdds.
+-- Species and trait rarity score used to rank global Luck candidates. Bite probabilities come from BaitOdds.
 function Shared.CatchOdds(key: string): number
 	local entry = Local.Entry(key)
 	if not entry then

@@ -9,6 +9,8 @@ local ServerStorage = game:GetService("ServerStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
+local ProfileSaves = require(script.Parent.Parent.Utils.ProfileSaves)
+local RateLimit = require(script.Parent.Parent.Utils.RateLimit)
 local PlotsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Plots"))
 local TrainingZonesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("TrainingZones"))
 local AdminConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Admin"))
@@ -18,13 +20,19 @@ local CreatureVariants = require(ReplicatedStorage:WaitForChild("Scripts"):WaitF
 local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
 local Notifications = require(ServerScriptService:WaitForChild("Services"):WaitForChild("Notifications"))
 local Gamepasses = require(ServerScriptService:WaitForChild("Services"):WaitForChild("Gamepasses"))
+local GamepassesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Gamepasses"))
+local GlobalEffects = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("GlobalEffects"))
 
-local plotsFolder = workspace:WaitForChild("World"):WaitForChild("Lobby"):WaitForChild("Plots")
+local lobby = workspace:WaitForChild("World"):WaitForChild("Lobby")
+local plotsFolder = lobby:WaitForChild("Plots")
+local lobbyGround = lobby:WaitForChild("Ground")
 
 local PLACE_COOLDOWN = 0.35
 local MENU_COOLDOWN = 0.2
 local SPOT_GAP = 4
+local PLACEMENT_HEIGHT_TOLERANCE = 2
 local lastPlaceAt: { [Player]: number } = {}
+local allowPickup = RateLimit.new(8, 1)
 local lastMenuAt: { [Player]: number } = {}
 local lastIncomeAt: { [Player]: number } = {}
 
@@ -605,7 +613,8 @@ function Local.BuildOwnerBillboard(slot, player: Player)
 		return t
 	end
 	label("Username", player.Name, 0.06, 0.46, style.NameColor)
-	label("Income", "$0/s", 0.54, 0.38, style.IncomeColor)
+	local income = label("Income", "$0/s", 0.54, 0.38, style.IncomeColor)
+	income.RichText = true
 
 	anchor.Parent = slot.model
 	Local.PlaceOwnerBillboard(slot)
@@ -622,7 +631,9 @@ function Local.UpdateOwnerIncome(player: Player)
 	local anchor = slot.model:FindFirstChild("OwnerBillboard")
 	local income = anchor and anchor:FindFirstChild("Income", true)
 	if income and income:IsA("TextLabel") then
-		income.Text = Local.FormatRate(Local.IncomeRate(data) * Gamepasses.CashMultiplier(player))
+		local rate = Local.IncomeRate(data) * Gamepasses.CashMultiplier(player) * GlobalEffects.GetMultiplier("Cash")
+		local suffix = if Gamepasses.Owns(player, "DoubleCash") then GamepassesConfig.DoubleCashSuffix else ""
+		income.Text = Local.FormatRate(rate) .. suffix
 	end
 end
 
@@ -657,6 +668,10 @@ function Local.ClearPlacedPets(plot: Model)
 	end
 end
 
+local function finite(value: any): boolean
+	return typeof(value) == "number" and value == value and math.abs(value) ~= math.huge
+end
+
 function Local.ReadPets(data): { any }
 	local raw = data.plotPets()
 	local list = {}
@@ -676,10 +691,10 @@ function Local.ReadPets(data): { any }
 		table.insert(list, {
 			id = if typeof(entry.id) == "string" then entry.id else HttpService:GenerateGUID(false),
 			creatureId = creatureId,
-			x = if typeof(entry.x) == "number" then entry.x else 0,
-			y = if typeof(entry.y) == "number" then entry.y else 0,
-			z = if typeof(entry.z) == "number" then entry.z else 0,
-			yaw = if typeof(entry.yaw) == "number" then entry.yaw else 0,
+			x = if finite(entry.x) then entry.x else 0,
+			y = if finite(entry.y) then entry.y else 0,
+			z = if finite(entry.z) then entry.z else 0,
+			yaw = if finite(entry.yaw) then math.fmod(entry.yaw, 2 * math.pi) else 0,
 		})
 	end
 	return list
@@ -702,6 +717,19 @@ function Local.InPlacementBounds(plot: Model, worldPos: Vector3): boolean
 	local cf, size = Local.PlacementFrame(plot)
 	local localPos = cf:PointToObjectSpace(worldPos)
 	return math.abs(localPos.X) <= size.X * 0.5 and math.abs(localPos.Z) <= size.Z * 0.5
+end
+
+-- Resolve a point on the stable plot floor, excluding decorative and player-owned objects.
+function Local.PlacementSurface(slot, worldPos: Vector3): Vector3?
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { lobbyGround, slot.base }
+	local origin = Vector3.new(worldPos.X, slot.base.Position.Y + 12, worldPos.Z)
+	local hit = workspace:Raycast(origin, Vector3.new(0, -24, 0), params)
+	if hit and hit.Normal.Y > 0.45 then
+		return hit.Position + Vector3.new(0, 0.4, 0)
+	end
+	return nil
 end
 
 -- Plot display size (largest dimension, studs) for a pet `size` studs big at PetScale with its
@@ -766,10 +794,40 @@ function Local.RebuildPets(player: Player, slot)
 	if not data then
 		return
 	end
-	for _, entry in Local.ReadPets(data) do
+	local pets = Local.ReadPets(data)
+	local stored = data.plotPets()
+	local pivot = slot.model:GetPivot()
+	local changed = false
+	for i, entry in pets do
+		local worldPos = pivot:PointToWorldSpace(Vector3.new(entry.x, entry.y, entry.z))
+		local old = if typeof(stored) == "table" then stored[i] else nil
+		local hadInvalidPosition = typeof(old) == "table"
+			and (not finite(old.x) or not finite(old.y) or not finite(old.z))
+		if typeof(old) ~= "table" or old.yaw ~= entry.yaw then
+			changed = true
+		end
+		local distance = (worldPos - pivot.Position).Magnitude
+		local nearPlot = finite(distance) and distance <= 120
+		-- Repair malformed legacy transforms before spawning the existing pet.
+		if hadInvalidPosition or not nearPlot or math.abs(worldPos.Y - slot.base.Position.Y) > 12 then
+			local horizontal = Vector3.new(worldPos.X, slot.base.Position.Y, worldPos.Z)
+			local floor = if Local.InPlacementBounds(slot.model, horizontal)
+				then Local.PlacementSurface(slot, horizontal)
+				else nil
+			if not floor then
+				local frame = Local.PlacementFrame(slot.model)
+				floor = Local.PlacementSurface(slot, frame.Position) or slot.base.Position
+			end
+			local localPos = pivot:PointToObjectSpace(floor)
+			entry.x, entry.y, entry.z = localPos.X, localPos.Y, localPos.Z
+			changed = true
+		end
 		Local.SpawnPetOnPlot(slot, entry, player.UserId)
 	end
-	slot.model:SetAttribute("PetCount", #Local.ReadPets(data))
+	if changed then
+		Local.WritePets(data, pets)
+	end
+	slot.model:SetAttribute("PetCount", #pets)
 end
 
 function Local.OwnedSlot(player: Player)
@@ -782,13 +840,6 @@ function Local.OwnedSlot(player: Player)
 		return nil
 	end
 	return slot
-end
-
-function Local.Save(player: Player)
-	local profile = Data.server.Service:getProfile(player)
-	if profile then
-		profile:Save()
-	end
 end
 
 function Local.TierOf(data): number
@@ -838,7 +889,7 @@ function Local.CommitPlace(player: Player, creatureId: any, worldPos: any, yaw: 
 
 	local pivot = slot.model:GetPivot()
 	local localPos = pivot:PointToObjectSpace(worldPos)
-	local lookYaw = if typeof(yaw) == "number" then yaw else 0
+	local lookYaw = if finite(yaw) then math.fmod(yaw, 2 * math.pi) else 0
 	local entry = {
 		id = HttpService:GenerateGUID(false),
 		creatureId = id,
@@ -856,7 +907,10 @@ function Local.CommitPlace(player: Player, creatureId: any, worldPos: any, yaw: 
 end
 
 function Local.PlacePet(player: Player, creatureId: any, worldPos: any, yaw: any)
-	if typeof(creatureId) ~= "string" or typeof(worldPos) ~= "Vector3" then
+	if typeof(creatureId) ~= "string" or typeof(worldPos) ~= "Vector3"
+		or not finite(worldPos.X) or not finite(worldPos.Y) or not finite(worldPos.Z)
+		or not finite(yaw) or math.abs(yaw) > math.pi + 0.000001
+	then
 		return
 	end
 	local now = os.clock()
@@ -864,8 +918,16 @@ function Local.PlacePet(player: Player, creatureId: any, worldPos: any, yaw: any
 		return
 	end
 	lastPlaceAt[player] = now
-	if Local.CommitPlace(player, creatureId, worldPos, yaw) then
-		Local.Save(player)
+	local slot = Local.OwnedSlot(player)
+	if not slot or not Local.InPlacementBounds(slot.model, worldPos) then
+		return
+	end
+	local floor = Local.PlacementSurface(slot, worldPos)
+	if not floor or math.abs(worldPos.Y - floor.Y) > PLACEMENT_HEIGHT_TOLERANCE then
+		return
+	end
+	if Local.CommitPlace(player, creatureId, floor, yaw) then
+		ProfileSaves.Request(player)
 	end
 end
 
@@ -1045,7 +1107,7 @@ function Local.EquipBest(player: Player)
 		placed = true
 	end
 	if placed then
-		Local.Save(player)
+		ProfileSaves.Request(player)
 	end
 end
 
@@ -1100,7 +1162,7 @@ function Local.PickupPet(player: Player, petId: any)
 	local count = FishingServer.CountOf(data.inventory[entry.creatureId]()) + 1
 	data.inventory[entry.creatureId](count)
 	FishingServer.SyncCreatureTool(player, entry.creatureId, count)
-	Local.Save(player)
+	ProfileSaves.Request(player)
 end
 
 function Local.SellPlaced(player: Player, petId: any)
@@ -1112,9 +1174,9 @@ function Local.SellPlaced(player: Player, petId: any)
 	if typeof(money) ~= "number" then
 		money = 0
 	end
-	local price = FishingCreatures.SellPrice(entry.creatureId)
+	local price = FishingCreatures.SellPrice(entry.creatureId) * GlobalEffects.GetMultiplier("Cash")
 	data.money(money + price)
-	Local.Save(player)
+	ProfileSaves.Request(player)
 	Notifications.Send(player, "Success", `Sold for ${NumberFormat.Abbreviate(price)}!`, "Purchase")
 end
 
@@ -1126,7 +1188,7 @@ function Local.OnPlotMenu(player: Player, action: any, arg: any)
 	lastMenuAt[player] = now
 	if action == "Equip" then
 		if TutorialGate.Allows("PlacePet", player, Notifications) and Local.AutoPlace(player, arg) then
-			Local.Save(player)
+			ProfileSaves.Request(player)
 		end
 	elseif action == "EquipBest" then
 		if TutorialGate.Allows("EquipBest", player, Notifications) then
@@ -1218,7 +1280,7 @@ function Local.PayIncome(player: Player)
 	if typeof(current) ~= "number" then
 		current = 0
 	end
-	data.money(current + rate * Gamepasses.CashMultiplier(player) * dt)
+	data.money(current + rate * Gamepasses.CashMultiplier(player) * GlobalEffects.GetMultiplier("Cash") * dt)
 end
 
 -- Prefer the middle plot, then fill outward (e.g. 5 pads → 3, 2, 4, 1, 5).
@@ -1365,10 +1427,7 @@ function Local.Upgrade(player: Player)
 	data.plotTier(tier + 1)
 	Local.Refresh(player)
 
-	local profile = Data.server.Service:getProfile(player)
-	if profile then
-		profile:Save()
-	end
+	ProfileSaves.Request(player)
 end
 
 -- Training zone upgrade (independent of the plot tier).
@@ -1425,10 +1484,7 @@ function Local.UpgradeZone(player: Player)
 	data.zoneTier(tier + 1)
 	Local.ApplyZoneTier(slot, tier + 1)
 
-	local profile = Data.server.Service:getProfile(player)
-	if profile then
-		profile:Save()
-	end
+	ProfileSaves.Request(player)
 end
 
 function Local.OnSetZoneTierRequest(player: Player, tier: any)
@@ -1439,10 +1495,15 @@ function Local.OnSetZoneTierRequest(player: Player, tier: any)
 end
 
 function Local.OnPlacePetRequest(player: Player, creatureName: any, worldPos: any, yaw: any)
-	Local.PlacePet(player, creatureName, worldPos, yaw)
+	if TutorialGate.Allowed("PlacePet", player) then
+		Local.PlacePet(player, creatureName, worldPos, yaw)
+	end
 end
 
 function Local.OnPickupPetRequest(player: Player, petId: any)
+	if not allowPickup(player) then
+		return
+	end
 	if not TutorialGate.Allows("PickupPet", player, Notifications) then
 		return
 	end
@@ -1501,16 +1562,22 @@ function Shared.OnStart()
 	Local.EnsureRemote(remotes, "PlacePlotPet").OnServerEvent:Connect(Local.OnPlacePetRequest)
 	Local.EnsureRemote(remotes, "PickupPlotPet").OnServerEvent:Connect(Local.OnPickupPetRequest)
 	Local.EnsureRemote(remotes, "PlotMenu").OnServerEvent:Connect(Local.OnPlotMenu)
-	-- FishingClient sends the player home after a catch ("Teleport"), then has them hold up
-	-- the new creature ("Equip", creatureId) once the rod is put away.
-	Local.EnsureRemote(remotes, "ReturnToPlot").OnServerEvent:Connect(function(player: Player, action: unknown, creatureId: unknown)
+	Local.EnsureRemote(remotes, "ReturnToPlot").OnServerEvent:Connect(function(player: Player, action: unknown, argument: unknown)
 		if action == "Equip" then
-			Local.EquipCreature(player, creatureId)
+			Local.EquipCreature(player, argument)
 			return
 		end
-		local index = Local.Assigned[player]
-		local slot = index and Local.Slots[index]
-		if slot then
+		if action ~= "Teleport" then
+			return
+		end
+		local slot = Local.OwnedSlot(player)
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not slot or not humanoid or humanoid.Health <= 0 or not root or not root:IsA("BasePart") then
+			return
+		end
+		if FishingServer.ConsumePlotReturn(player, argument) then
 			Local.MoveToPlot(player, slot)
 		end
 	end)

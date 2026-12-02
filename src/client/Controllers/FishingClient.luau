@@ -135,6 +135,8 @@ function Local.Start()
 	local FishingStages = require(Scripts:WaitForChild("FishingStages"))
 	local castRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CastRod")
 	local BackpackGate = require(Scripts:WaitForChild("BackpackGate"))
+	local MainGuiLayout = require(Scripts:WaitForChild("MainGuiLayout"))
+	local RainbowWorms = require(script.Parent:WaitForChild("RainbowWorms"))
 	local AdminConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Admin"))
 	local Icon = require(ReplicatedStorage:WaitForChild("Packages"):WaitForChild("Satchel"):WaitForChild("SatchelLoader"):WaitForChild("Satchel"):WaitForChild("Packages"):WaitForChild("topbarplus"))
 
@@ -379,7 +381,7 @@ function Local.Start()
 		close.Parent = header
 
 		local nav = box(picker, "Navigation", card, 10)
-		local tabs = { "Fishing", "Plot", "Announcement" }
+		local tabs = { "Fishing", "Plot", "Announcement", "Effects" }
 		local navButtons = {}
 		for _, name in tabs do
 			navButtons[name] = button(nav, "Nav" .. name, name, 16)
@@ -389,7 +391,8 @@ function Local.Start()
 		local fishing = scroller(pages, "FishingPage", Enum.ScrollingDirection.Y)
 		local plot = scroller(pages, "PlotPage", Enum.ScrollingDirection.Y)
 		local announcement = scroller(pages, "AnnouncementPage", Enum.ScrollingDirection.Y)
-		for _, page in { fishing, plot, announcement } do
+		local effectsPage = scroller(pages, "EffectsPage", Enum.ScrollingDirection.Y)
+		for _, page in { fishing, plot, announcement, effectsPage } do
 			page.Position = UDim2.fromOffset(3, 3)
 			page.Size = UDim2.new(1, -6, 1, -6)
 			page.VerticalScrollBarInset = Enum.ScrollBarInset.Always
@@ -678,8 +681,8 @@ function Local.Start()
 		counter.Size = UDim2.new(1, 0, 0, 18)
 		counter.TextXAlignment = Enum.TextXAlignment.Right
 
-		local function choiceRow(name: string, order: number, heading: string, choices: {any}, initial: any, suffix: string, changed: ((any) -> ())?)
-			local row = box(composer, name)
+		local function choiceRow(name: string, order: number, heading: string, choices: {any}, initial: any, suffix: string, changed: ((any) -> ())?, parent: Instance?)
+			local row = box(parent or composer, name)
 			row.LayoutOrder = order
 			row.Size = UDim2.new(1, 0, 0, 65)
 			local caption = label(row, "Label", heading, 14)
@@ -688,12 +691,12 @@ function Local.Start()
 
 			local selected = initial
 			local choicesByValue = {}
-			local function select(value)
+			local function select(value, quiet: boolean?)
 				selected = value
 				for key, option in choicesByValue do
 					option.BackgroundColor3 = if key == value then purple else tile
 				end
-				if changed then
+				if changed and not quiet then
 					changed(value)
 				end
 			end
@@ -709,7 +712,7 @@ function Local.Start()
 			select(initial)
 			return row, function()
 				return selected
-			end
+			end, select
 		end
 
 		local richText = require(Scripts:WaitForChild("AnnouncementRichText"))
@@ -851,7 +854,299 @@ function Local.Start()
 			updateCounter()
 		end)
 
-		local tabPages = { Fishing = fishing, Plot = plot, Announcement = announcement }
+		do
+			local configs = ReplicatedStorage:WaitForChild("Configs")
+			local effects = require(configs:WaitForChild("GlobalEffects"))
+			local worms = require(configs:WaitForChild("RainbowWorms"))
+			local main = player:WaitForChild("PlayerGui"):WaitForChild("MainGui")
+			local gradients = main:WaitForChild("BottomRightFrame"):WaitForChild("Effects"):WaitForChild("TierGradients")
+			local form = box(effectsPage, "EffectControls")
+			form.Position = UDim2.fromOffset(10, 10)
+			form.Size = UDim2.new(1, -20, 0, 0)
+			form.AutomaticSize = Enum.AutomaticSize.Y
+
+			local surface = Color3.fromHex("#292532")
+			local fieldColor = Color3.fromHex("#191721")
+			local muted = Color3.fromHex("#C2B6D1")
+			local mint = Color3.fromHex("#A2F0D4")
+			local giftColor = Color3.fromHex("#215C54")
+			local line = Color3.fromHex("#43394F")
+			local function list(parent: Instance, spacing: number)
+				local layout = Instance.new("UIListLayout")
+				layout.SortOrder = Enum.SortOrder.LayoutOrder
+				layout.Padding = UDim.new(0, spacing)
+				layout.Parent = parent
+			end
+			local function section(parent: Instance, name: string, order: number, height: number)
+				local frame = box(parent, name, surface, 12)
+				frame.LayoutOrder = order
+				frame.Size = UDim2.new(1, 0, 0, height)
+				stroke(frame, line, 1, Enum.ApplyStrokeMode.Border)
+				return frame
+			end
+			local function statusLabel(parent: Instance, y: number)
+				local status = label(parent, "Status", "", 13)
+				status.Position = UDim2.fromOffset(12, y)
+				status.Size = UDim2.new(1, -24, 0, 36)
+				status.TextWrapped = true
+				status.TextYAlignment = Enum.TextYAlignment.Top
+				return status
+			end
+			list(form, 12)
+
+			local showAnnouncements = true
+			local settings = section(form, "AnnouncementSettings", 1, 62)
+			local settingsTitle = label(settings, "Heading", "Announcements", 18)
+			settingsTitle.Position = UDim2.fromOffset(12, 8)
+			settingsTitle.Size = UDim2.new(1, -86, 0, 23)
+			local settingsDetail = label(settings, "Detail", "Show boost and gift banners.", 13)
+			settingsDetail.Position = UDim2.fromOffset(12, 31)
+			settingsDetail.Size = UDim2.new(1, -86, 0, 22)
+			settingsDetail.TextColor3 = muted
+			settingsDetail.TextScaled = true
+			local detailLimit = Instance.new("UITextSizeConstraint")
+			detailLimit.MaxTextSize = 13
+			detailLimit.Parent = settingsDetail
+			local announce = button(settings, "ShowAnnouncements", "On", 15)
+			announce.AnchorPoint = Vector2.new(1, 0.5)
+			announce.Position = UDim2.new(1, -12, 0.5, 0)
+			announce.Size = UDim2.fromOffset(58, 36)
+			announce.BackgroundColor3 = purple
+			announce.Activated:Connect(function()
+				showAnnouncements = not showAnnouncements
+				announce.Text = if showAnnouncements then "On" else "Off"
+				announce.BackgroundColor3 = if showAnnouncements then purple else tile
+			end)
+
+			local active = section(form, "ActiveEffects", 2, 0)
+			active.AutomaticSize = Enum.AutomaticSize.Y
+			local activePadding = Instance.new("UIPadding")
+			activePadding.PaddingTop = UDim.new(0, 10)
+			activePadding.PaddingBottom = UDim.new(0, 10)
+			activePadding.PaddingLeft = UDim.new(0, 12)
+			activePadding.PaddingRight = UDim.new(0, 12)
+			activePadding.Parent = active
+			list(active, 6)
+			local heading = label(active, "Heading", "Active boosts", 18)
+			heading.LayoutOrder = 0
+			heading.Size = UDim2.new(1, 0, 0, 24)
+			local empty = label(active, "Empty", "No active boosts.", 14)
+			empty.LayoutOrder = 1
+			empty.Size = UDim2.new(1, 0, 0, 23)
+			empty.TextColor3 = muted
+			local activeStatus = label(active, "Status", "", 13)
+			activeStatus.LayoutOrder = 5
+			activeStatus.Size = UDim2.new(1, 0, 0, 0)
+			activeStatus.AutomaticSize = Enum.AutomaticSize.Y
+			activeStatus.TextWrapped = true
+			activeStatus.Visible = false
+
+			local sendingEffect = false
+			local function request(action: TextButton, status: TextLabel, pending: string, remoteName: string, ...)
+				if sendingEffect then
+					return
+				end
+				sendingEffect = true
+				local caption = action.Text
+				action.Text = pending
+				status.Text = ""
+				status.Visible = false
+				local remote = remotes:FindFirstChild(remoteName)
+				local message = "Could not complete the action. Try again."
+				local success = false
+				if remote and remote:IsA("RemoteFunction") then
+					local ok, changed, detail = pcall(remote.InvokeServer, remote, ...)
+					if ok and typeof(detail) == "string" then
+						message = detail
+						success = changed == true
+					end
+				end
+				action.Text = caption
+				status.Text = message
+				status.TextColor3 = if success then mint else overLimitColor
+				status.Visible = true
+				sendingEffect = false
+			end
+
+			local activeCards = {}
+			for index, kind in effects.Kinds do
+				local effectCard = box(active, kind, fieldColor, 8)
+				effectCard.Visible = false
+				effectCard.LayoutOrder = index + 1
+				effectCard.Size = UDim2.new(1, 0, 0, 52)
+				local name = label(effectCard, "EffectName", "", 16)
+				name.Position = UDim2.fromOffset(10, 4)
+				name.Size = UDim2.new(1, -102, 0, 22)
+				name.TextTruncate = Enum.TextTruncate.AtEnd
+				local timer = label(effectCard, "Timer", "", 13)
+				timer.Position = UDim2.fromOffset(10, 25)
+				timer.Size = UDim2.new(1, -102, 0, 20)
+				local cancel = button(effectCard, "Cancel", "Cancel", 14)
+				cancel.BackgroundColor3 = Color3.fromHex("#63313F")
+				cancel.Position = UDim2.new(1, -80, 0, 8)
+				cancel.Size = UDim2.fromOffset(72, 36)
+				local entry = { card = effectCard, name = name, timer = timer }
+				activeCards[kind] = entry
+				cancel.Activated:Connect(function()
+					if entry.token then
+						request(cancel, activeStatus, "Cancelling…", "CancelGlobalEffect", kind, entry.token)
+					end
+				end)
+			end
+
+			local warning = Color3.fromHex("#FFD883")
+			local urgent = Color3.fromHex("#FF7C7C")
+			local function refreshActive()
+				local now = workspace:GetServerTimeNow()
+				local hasActive = false
+				for kind, entry in activeCards do
+					local value, endsAt, token = effects.GetActive(kind, now)
+					entry.token = token
+					entry.card.Visible = token ~= nil
+					if token then
+						hasActive = true
+						if entry.value ~= value then
+							entry.value = value
+							entry.name.Text = `{effects.FormatMultiplier(value)}x {effects.Labels[kind]}`
+							if entry.gradient then
+								entry.gradient:Destroy()
+							end
+							local style = gradients:FindFirstChild(tostring(effects.GradientTier(value)))
+							entry.gradient = style and style:Clone()
+							if entry.gradient then
+								entry.gradient.Parent = entry.name
+							end
+						end
+						local remaining = math.ceil(endsAt - now)
+						entry.timer.Text = string.format("%d:%02d left", math.floor(remaining / 60), remaining % 60)
+						entry.timer.TextColor3 = if remaining <= 30 then urgent elseif remaining <= 60 then warning else muted
+					end
+				end
+				empty.Visible = not hasActive
+			end
+			for _, kind in effects.Kinds do
+				ReplicatedStorage:GetAttributeChangedSignal(effects.Attribute(kind)):Connect(refreshActive)
+			end
+			refreshActive()
+			task.spawn(function()
+				while form.Parent do
+					task.wait(0.25)
+					if effectsPage.Visible then
+						refreshActive()
+					end
+				end
+			end)
+
+			local actions = box(form, "Actions")
+			actions.LayoutOrder = 3
+			local boostPanel = section(actions, "BoostSetup", 1, 344)
+			local giftPanel = section(actions, "WormGifting", 2, 244)
+			local boostTitle = label(boostPanel, "Heading", "Start a global boost", 19)
+			boostTitle.Position = UDim2.fromOffset(12, 8)
+			boostTitle.Size = UDim2.new(1, -24, 0, 27)
+			local giftTitle = label(giftPanel, "Heading", "Gift Rainbow Worms", 19)
+			giftTitle.Position = UDim2.fromOffset(12, 8)
+			giftTitle.Size = UDim2.new(1, -24, 0, 27)
+			giftTitle.TextColor3 = mint
+			local audience = label(giftPanel, "Audience", "Every active player on every server", 13)
+			audience.Position = UDim2.fromOffset(12, 39)
+			audience.Size = UDim2.new(1, -24, 0, 20)
+			audience.TextColor3 = muted
+			audience.TextTruncate = Enum.TextTruncate.AtEnd
+
+			local function numberInput(parent: Instance, name: string, initial: number, position: UDim2, size: UDim2)
+				local field = Instance.new("TextBox")
+				field.Name = name
+				field.Position = position
+				field.Size = size
+				field.BackgroundColor3 = fieldColor
+				field.TextColor3 = white
+				field.Font = Enum.Font.FredokaOne
+				field.TextSize = 17
+				field.Text = tostring(initial)
+				field.ClearTextOnFocus = false
+				field.Parent = parent
+				round(field, 8)
+				stroke(field, line, 1, Enum.ApplyStrokeMode.Border)
+				return field
+			end
+			local function fieldLabel(parent: Instance, name: string, text: string, x: number, y: number, width: number, inset: number)
+				local caption = label(parent, name, text, 13)
+				caption.Position = UDim2.new(x, inset, 0, y)
+				caption.Size = UDim2.new(width, -18, 0, 18)
+				caption.TextColor3 = muted
+				return caption
+			end
+			local function placeChoices(row: Frame, y: number)
+				row.Position = UDim2.fromOffset(12, y)
+				row.Size = UDim2.new(1, -24, 0, 65)
+			end
+			local effectRow, getEffect = choiceRow("Effect", 1, "Effect", effects.Kinds, "Luck", "", nil, boostPanel)
+			placeChoices(effectRow, 38)
+			fieldLabel(boostPanel, "MultiplierLabel", "Multiplier", 0, 108, 0.5, 12)
+			fieldLabel(boostPanel, "MinutesLabel", "Duration (min)", 0.5, 108, 0.5, 4)
+			local multiplier = numberInput(boostPanel, "Multiplier", effects.Tiers[1], UDim2.fromOffset(12, 129), UDim2.new(0.5, -16, 0, 38))
+			local minutes = numberInput(boostPanel, "Minutes", effects.DefaultMinutes, UDim2.new(0.5, 4, 0, 129), UDim2.new(0.5, -16, 0, 38))
+			local presetRow, _, highlightPreset = choiceRow("Presets", 2, "Multiplier presets", effects.Tiers, effects.Tiers[1], "x", function(value)
+				multiplier.Text = effects.FormatMultiplier(value)
+			end, boostPanel)
+			placeChoices(presetRow, 174)
+			multiplier:GetPropertyChangedSignal("Text"):Connect(function()
+				highlightPreset(tonumber(multiplier.Text), true)
+			end)
+
+			local start = button(boostPanel, "Start", "Start boost", 15)
+			start.Position = UDim2.fromOffset(12, 248)
+			start.Size = UDim2.new(1, -24, 0, 42)
+			start.BackgroundColor3 = purple
+			local boostStatus = statusLabel(boostPanel, 298)
+			start.Activated:Connect(function()
+				request(start, boostStatus, "Starting…", "ActivateGlobalEffect", getEffect(),
+					tonumber(multiplier.Text), tonumber(minutes.Text), showAnnouncements)
+			end)
+
+			fieldLabel(giftPanel, "QuantityLabel", "Worms per player", 0, 65, 1, 12)
+			local quantity = numberInput(giftPanel, "Quantity", 1, UDim2.fromOffset(12, 86), UDim2.new(1, -24, 0, 39))
+			local range = label(giftPanel, "QuantityRange", `1–{worms.MaxGiftQuantity}, whole numbers`, 13)
+			range.Position = UDim2.fromOffset(12, 129)
+			range.Size = UDim2.new(1, -24, 0, 20)
+			range.TextColor3 = muted
+			local gift = button(giftPanel, "GiftRainbowWorm", "", 15)
+			gift.Position = UDim2.fromOffset(12, 156)
+			gift.Size = UDim2.new(1, -24, 0, 42)
+			local giftStatus = statusLabel(giftPanel, 205)
+
+			local function refreshGift()
+				local amount = worms.ValidateGiftQuantity(tonumber(quantity.Text))
+				gift.Text = if amount then `Gift {amount} {if amount == 1 then "worm" else "worms"} per player` else "Gift worms"
+				gift.Interactable = amount ~= nil
+				gift.BackgroundColor3 = if amount then giftColor else tile
+				range.TextColor3 = if amount then muted else overLimitColor
+			end
+			quantity:GetPropertyChangedSignal("Text"):Connect(refreshGift)
+			refreshGift()
+			gift.Activated:Connect(function()
+				local amount = worms.ValidateGiftQuantity(tonumber(quantity.Text))
+				if amount and not sendingEffect then
+					quantity.TextEditable = false
+					request(gift, giftStatus, "Gifting…", "GiftRainbowWorm", showAnnouncements, amount)
+					quantity.TextEditable = true
+					refreshGift()
+				end
+			end)
+
+			local function fitActions()
+				local wide = form.AbsoluteSize.X >= 540
+				boostPanel.Size = UDim2.new(if wide then 0.57 else 1, if wide then -6 else 0, 0, 344)
+				giftPanel.Size = UDim2.new(if wide then 0.43 else 1, if wide then -6 else 0, 0, 244)
+				giftPanel.Position = if wide then UDim2.new(0.57, 6, 0, 0) else UDim2.fromOffset(0, 356)
+				actions.Size = UDim2.new(1, 0, 0, if wide then 354 else 610)
+			end
+			form:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitActions)
+			fitActions()
+		end
+
+		local tabPages = { Fishing = fishing, Plot = plot, Announcement = announcement, Effects = effectsPage }
 		local function showTab(selected: string)
 			for _, name in tabs do
 				navButtons[name].BackgroundColor3 = if name == selected then purple else tile
@@ -919,6 +1214,7 @@ function Local.Start()
 			if applyingAdmin then
 				return
 			end
+			open = open and not MainGuiLayout.IsTraining()
 			applyingAdmin = true
 			if open then
 				adminIcon:select()
@@ -947,6 +1243,11 @@ function Local.Start()
 			setOpen(false)
 		end)
 
+		MainGuiLayout.TrainingChanged:Connect(function(active)
+			if active and picker.Visible then
+				setOpen(false)
+			end
+		end)
 		picker:SetAttribute("Open", false)
 		local visibility = Data.client.showAdminButton
 		local function refreshAdminVisibility()
@@ -1458,7 +1759,7 @@ function Local.Start()
 	-- Hands the camera back (behind the player, facing the water) and unlocks movement.
 	-- Filled in by setupReveal (kept out of Start so this file stays under Luau's local limit).
 	local hideReveal: (instant: boolean?) -> ()
-	local beginReveal: (creatureName: string, landAt: number, hideName: boolean?) -> ()
+	local beginReveal: (creatureName: string, landAt: number, isNew: boolean) -> ()
 	local updateReveal: () -> ()
 	local landReveal: () -> ()
 	local punchCamera: (shake: number, fovKick: number, duration: number) -> ()
@@ -1486,7 +1787,7 @@ function Local.Start()
 				reelIn()
 				-- Back to their plot after a catch (server moves them, still under the dip).
 				if returnRemote then
-					returnRemote:FireServer("Teleport")
+					returnRemote:FireServer("Teleport", id)
 				end
 			end
 			setBars(false)
@@ -1719,6 +2020,7 @@ function Local.Start()
 	revealOdds.Parent.Parent = topStack
 	-- Money per second ("$7.5K/s"), popped in under the name with the reveal.
 	local revealMoney = revealLabel(5, 36, 4)
+	revealMoney.RichText = true
 	revealMoney.Visible = false
 	local revealNameScale = Instance.new("UIScale")
 	revealNameScale.Parent = revealName
@@ -2442,6 +2744,8 @@ function Local.Start()
 		return `${text}/s`
 	end
 
+	local GamepassesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Gamepasses"))
+	local doubleCashAttribute = GamepassesConfig.Attribute("DoubleCash")
 	local revealMoneyAmount = 0
 	-- Landing: the name stamps first, then the lines under it pop in one by one.
 	local NAME_STAMP = TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
@@ -2451,18 +2755,6 @@ function Local.Start()
 	local REVEAL_MONEY_COLOR = Color3.fromRGB(120, 255, 150) -- income green, apart from the rarity-coloured lines
 	local revealIsNew = false
 	local revealLandedAt = 0
-
-	-- Never caught before? Unknown (still loading) counts as not new, so it never lies.
-	local function isFirstCatch(creatureId: string): boolean
-		if Data.client.firstJoined() == 0 then
-			return false
-		end
-		local id = FishingCreatures.BaseId(creatureId) -- the index is per creature, not per variant
-		if not id then
-			return false
-		end
-		return Data.client.index[id]() ~= true
-	end
 
 	local NEW_BADGE_POP = TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 	local TextService = game:GetService("TextService")
@@ -2588,8 +2880,7 @@ function Local.Start()
 
 	-- `landAt`: seconds from now until the catch lands (breaks the surface, or for a crane or
 	-- helicopter is fully raised). The count climbs its ladder to end just before then.
-	-- `hideName`: no longer used (the name is always spelled out); kept for callers.
-	function beginReveal(creatureName: string, landAt: number, hideName: boolean?)
+	function beginReveal(creatureName: string, landAt: number, isNew: boolean)
 		revealCard:SetAttribute("Climb", landAt)
 		revealLadder.tier = 0
 		revealTarget = FishingCreatures.RevealOdds(creatureName)
@@ -2603,7 +2894,7 @@ function Local.Start()
 		revealSize.Visible = false
 		revealMoneyAmount = FishingCreatures.MoneyPerSecond(creatureName)
 		revealMoney.Visible = false
-		revealIsNew = isFirstCatch(creatureName)
+		revealIsNew = isNew
 		newBadge.Visible = false
 		revealContinue.Visible = false
 		revealSkip = false
@@ -2698,7 +2989,11 @@ function Local.Start()
 		VariantLabels.PaintMutation(revealMutation, revealKey, true)
 		VariantLabels.PaintSize(revealSize, revealKey, true)
 		if revealMoneyAmount > 0 then
-			revealMoney.Text = formatMoney(revealMoneyAmount)
+			local moneyText = formatMoney(revealMoneyAmount)
+			if player:GetAttribute(doubleCashAttribute) == true then
+				moneyText ..= GamepassesConfig.DoubleCashSuffix
+			end
+			revealMoney.Text = moneyText
 			revealMoney.TextColor3 = REVEAL_MONEY_COLOR
 			revealMoney.Visible = true
 		end
@@ -2738,41 +3033,15 @@ function Local.Start()
 	-- through its eyes; it bites, and we cut back to the bank as the player hauls it out
 	-- on the rod. Yields; every wait re-checks the cast is still current.
 	local function playCatch(id: number, thisCaster, target: Vector3)
-		-- What bites was picked by the server when the cast went out (FishingServer: stage, depth,
-		-- bait, repeat penalty and the free repeat upgrade), sent with its mutation + size as a
-		-- variant key; the reveal, the hooked creature and the haul all show it. An admin's catch
-		-- picker choice replaces the animal (the server accepts that from admins only).
-		local waitedFrom = os.clock()
-		while not thisCaster.pendingTraits and os.clock() - waitedFrom < 3 and id == castId do
+		local rolled = thisCaster.pendingTraits
+		local deadline = os.clock() + 5
+		while rolled and not rolled.finalized and id == castId and cinematic and os.clock() < deadline do
 			task.wait()
 		end
-		local rolled = thisCaster.pendingTraits
-		local creature = if selectedCatch and FishingCreatures.Exists(selectedCatch) and rolled
-			then FishingCreatures.WithTraits(selectedCatch, rolled)
-			elseif rolled and typeof(rolled.catch) == "string" then rolled.catch
-			else nil
-		-- Admin mutation / size overrides replace the rolled traits (server accepts admin keys).
-		if creature and rolled and (selectedMutation or selectedSize) then
-			local base = string.split(creature, "|")[1]
-			local sizeId = selectedSize or rolled.size
-			local sizeMultiplier = rolled.sizeMultiplier
-			if selectedSize then
-				local entry = VariantsConfig.SizeById[selectedSize]
-				sizeMultiplier = if entry then entry.Multiplier else sizeMultiplier
-			end
-			creature = FishingCreatures.WithTraits(base, {
-				mutation = selectedMutation or rolled.mutation,
-				size = sizeId,
-				sizeMultiplier = sizeMultiplier,
-			})
-		end
+		local creature = rolled and rolled.catch
 		if not creature or id ~= castId or not cinematic or thisCaster.state ~= "fishing" then
 			endCinematic(id)
 			return
-		end
-		-- The server already knows normal catches. Only admin overrides need a hook update.
-		if selectedCatch or selectedMutation or selectedSize then
-			castRemote:FireServer("Hook", creature)
 		end
 		thisCaster.lastCatch = creature -- equipped once the player is back on their plot
 		local camera = workspace.CurrentCamera
@@ -2806,7 +3075,7 @@ function Local.Start()
 		local haul = FishingCreatures.HaulStyle(creature)
 		local lift = haul.timing and (haul.timing.lift or haul.timing.winch)
 		local liftEnd = if haul.machine and lift then lift[1] + lift[2] else nil
-		beginReveal(creature, POV_TIME + DIP_IN_TIME + (liftEnd or haul.breachAt), liftEnd ~= nil)
+		beginReveal(creature, POV_TIME + DIP_IN_TIME + (liftEnd or haul.breachAt), rolled.isNew == true)
 
 		local biteAt = os.clock() + POV_TIME - BITE_LEAD
 		local nextBubble = os.clock() + BUBBLE_INTERVAL
@@ -2869,7 +3138,6 @@ function Local.Start()
 				landReveal() -- no-op if the lift or the breach already landed it
 			end
 		end)
-		castRemote:FireServer("Catch", creature)
 		cinematic:CatchShot(function()
 			return thisCaster:getCatchPoints()
 		end)
@@ -2966,36 +3234,53 @@ function Local.Start()
 		fadeTo(1, DIP_OUT_TIME)
 	end
 
-	-- Power meter: plants the player on the zone; a tap rates the throw (letterbox bars
-	-- slide in with the hit) and then casts (base power + the meter's bonus = distance).
-	local powerMeter = require(Scripts:WaitForChild("FishingPower")).new({
+	-- The server scores the meter tap and adds that power bonus to the cast.
+	local powerMeter
+	powerMeter = require(Scripts:WaitForChild("FishingPower")).new({
 		onThrow = function()
 			castId += 1
 			local requestId = castId
 			pendingCastId = requestId
-			castRemote:FireServer("Cast", requestId)
+			player:SetAttribute("CastingHere", true)
+			castRemote:FireServer("Cast", {
+				id = requestId,
+				creature = selectedCatch,
+				mutation = selectedMutation,
+				size = selectedSize,
+			})
 			task.delay(5, function()
 				if pendingCastId == requestId then
 					pendingCastId = nil
+					player:SetAttribute("CastingHere", nil)
+					powerMeter:restartMeter()
 					setBars(false)
 				end
 			end)
 		end,
 		lockMovement = lockMovement,
-		onReveal = function(power: number)
+		onTap = function(meterId: number?)
+			castRemote:FireServer("Tap", meterId)
+		end,
+		onReveal = function()
 			setBars(true)
-			-- The power bar is done: from here a death / reset still gets the catch (the cast
-			-- itself is only sent once the rating has shown).
-			castRemote:FireServer("Tap", power)
+		end,
+		onMeterRequest = function(wantsMeter: boolean)
+			castRemote:FireServer("Plant", wantsMeter)
 		end,
 		onPlanted = function(planted: boolean)
 			-- The meter is up: other players are hidden from here (Controllers/CastHiding).
 			player:SetAttribute("PlantedHere", if planted then true else nil)
-			castRemote:FireServer("Plant", planted)
 		end,
 	})
 
 	------------------------------------------------------------------------
+	MainGuiLayout.OnCloseMenus(function(reason)
+		if reason == "Booth" then
+			powerMeter:closeForBooth()
+			setBars(false)
+		end
+	end)
+
 	-- Background music. Fades out once the power bar is up (the cast bed takes over)
 	-- and stays out through the cast and the reveal.
 	------------------------------------------------------------------------
@@ -3132,9 +3417,29 @@ function Local.Start()
 		onCharacterAdded(player.Character)
 	end
 
-	-- The server returns the cast's landing point and selected catch together.
+	-- CastAccepted starts the animation. CatchReady carries the result only after it is awarded.
 	castRemote.OnClientEvent:Connect(function(action: string, castingPlayer: Player, data: any)
-		if castingPlayer ~= player or not pendingCastId then
+		if castingPlayer ~= player then
+			return
+		end
+		if action == "MeterOpened" and typeof(data) == "table" then
+			powerMeter:openMeter(data.id, data.startsAt, data.character, data.zone)
+			return
+		elseif action == "MeterTapResult" and typeof(data) == "table" then
+			if powerMeter:resolveTap(data.id, data.power) and data.globalLuck then
+				RainbowWorms.ShowCastLuck(gui, data.globalLuck)
+			end
+			return
+		elseif action == "CatchReady" and typeof(data) == "table" then
+			local result = caster and caster.pendingTraits
+			if result and data.requestId == castId and result.requestId == data.requestId then
+				result.catch = data.catch
+				result.isNew = data.isNew
+				result.finalized = true
+			end
+			return
+		end
+		if not pendingCastId then
 			return
 		end
 		if action == "CastAccepted" and typeof(data) == "table" and data.requestId == pendingCastId then
@@ -3142,6 +3447,8 @@ function Local.Start()
 			castRod(data)
 		elseif action == "CastRejected" and data == pendingCastId then
 			pendingCastId = nil
+			player:SetAttribute("CastingHere", nil)
+			powerMeter:restartMeter()
 			setBars(false)
 		end
 	end)

@@ -35,6 +35,7 @@ local FishingZones = require(script.Parent:WaitForChild("FishingZones"))
 local BackpackGate = require(script.Parent:WaitForChild("BackpackGate"))
 local MainGuiLayout = require(script.Parent:WaitForChild("MainGuiLayout"))
 local Progression = require(script.Parent:WaitForChild("Progression"))
+local FishingMeter = require(script.Parent:WaitForChild("FishingMeter"))
 local RainbowWormsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("RainbowWorms"))
 local UiSounds = require(script.Parent:WaitForChild("UiSounds"))
 local TutorialGate = require(script.Parent:WaitForChild("TutorialGate"))
@@ -43,19 +44,9 @@ local FishingPower = {}
 FishingPower.__index = FishingPower
 
 local MAX_POWER = Progression.CastMeterMaxPower -- Configs.Progression
-local SWEEP_TIME = 1.4 -- seconds a +0 -> +20 sweep would take at the middle's (steady) speed
--- The marker speeds up toward +0 and +20: speed at the ends is (1 + END_BOOST) / (1 - END_BOOST)
--- times the middle's, and a sweep takes SWEEP_TIME * (1 - END_BOOST) (the middle keeps the
--- SWEEP_TIME speed). 0 = the old steady sweep.
-local END_BOOST = 0.2
--- The ends are meant to be a little harder to hit (19-20 and 0-1), so the pause there is short.
--- With END_BOOST 0.2 / END_REST 0.015: the 19-20 window is ~164ms per turnaround (was 277ms with a
--- steady sweep and a 0.03 rest) and exactly 20 is ~73ms (was 145ms).
-local END_REST = 0.015 -- fraction of a sweep spent resting on each end (~17ms: two frames per turnaround)
 local TICK_PITCH_LOW = 0.85 -- tick pitch at +0 ...
 local TICK_PITCH_HIGH = 1.45 -- ... rising to this at +20
-local TAP_GRACE = 0.25 -- ignore taps right after the meter appears
-local RESULT_HOLD = 1.15 -- how long the rating stays up before the throw starts
+local RESULT_HOLD = FishingMeter.ResultHold -- how long the rating stays up before the throw starts
 local BIG_HIT_POWER = 19 -- +19 / +20 get the big hit sound; anything lower just clicks
 local WORM_PAUSE = 0.25 -- a used rainbow worm: LuckClaimed shows for this long ...
 local WORM_RISE = 0.6 -- ... then the marker slides up to +20 over this
@@ -229,7 +220,9 @@ type Options = {
 	-- The client's shared movement lock (the cast uses it too), so holding the player on
 	-- the zone and the cast never save each other's zeros.
 	lockMovement: (Humanoid, boolean) -> (),
-	onReveal: ((power: number) -> ())?, -- the tap: the rating hits (the client slides its letterbox bars in)
+	onTap: (meterId: number?) -> (),
+	onReveal: (() -> ())?,
+	onMeterRequest: (wantsMeter: boolean) -> (),
 	-- Planted on the zone with the meter up (true) / let go (false); fires on change only.
 	-- The client hides other players while planted (Controllers/CastHiding).
 	onPlanted: ((planted: boolean) -> ())?,
@@ -239,7 +232,15 @@ function FishingPower.new(options: Options)
 	local self = setmetatable({}, FishingPower)
 	self.onThrow = options.onThrow
 	self.lockMovement = options.lockMovement
+	self.onTap = options.onTap
 	self.onReveal = options.onReveal
+	self.meterId = nil :: number?
+	self.meterStartsAt = nil :: number?
+	self.pendingTap = nil :: number?
+	self.nextMeterRequestAt = 0
+	self.nextCooldownAttemptAt = 0
+	self.requestedZone = nil :: BasePart?
+	self.onMeterRequest = options.onMeterRequest
 	self.onPlanted = options.onPlanted
 	self.holding = false -- player is planted at the cast stand
 	self.castSeen = false -- a cast happened this visit: don't re-plant until they leave the zone
@@ -408,8 +409,6 @@ function FishingPower:_show()
 	self.shown = true
 	self.locked = false
 	self.token += 1
-	self.shownAt = os.clock()
-	self.sweepStart = os.clock()
 	self.wormAt = nil
 	ui.caption.Text = ui.captionText
 	ui.caption.TextColor3 = ui.captionColor
@@ -432,14 +431,22 @@ function FishingPower:_show()
 end
 
 -- keepMusic: the throw is taking over, so the bed keeps playing into the cast.
-function FishingPower:_hide(keepMusic: boolean?)
+function FishingPower:_hide(keepMusic: boolean?, immediate: boolean?)
 	self.token += 1
 	self.locked = false
+	self.pendingTap = nil
 	self.wormAt = nil
 	if not keepMusic then
 		stopCastBed()
 	end
 	self:_setWormFrame(false)
+	if immediate then
+		self.shown = false
+		if self.frame then
+			self.frame.Visible = false
+		end
+		return
+	end
 	if not self.shown then
 		return
 	end
@@ -569,7 +576,43 @@ function FishingPower:_setHolding(holding: boolean)
 	end
 	self.holding = holding
 	if self.onPlanted then
-		task.spawn(self.onPlanted, holding)
+		self.onPlanted(holding)
+	end
+end
+
+function FishingPower:_cancelMeterRequest()
+	if self.requestedZone then
+		self.requestedZone = nil
+		self.onMeterRequest(false)
+	end
+	self.meterId = nil
+	self.meterStartsAt = nil
+	if self.pendingTap then
+		self.pendingTap = nil
+		self.locked = false
+	end
+end
+
+function FishingPower:_releasePlayer(humanoid: Humanoid?)
+	if self.holding and humanoid then
+		self.lockMovement(humanoid, false)
+	end
+	self:_setHolding(false)
+	self:_dropCamera(true)
+	self:_restoreGuis()
+end
+
+function FishingPower:closeForBooth()
+	self:_cancelMeterRequest()
+	self:_releasePlayer(self.humanoid)
+	self.active = false
+	self:_hide(false, true)
+
+	-- Hide the details synchronously before the booth saves the visibility of other panels.
+	local mainGui = self.frame and self.frame:FindFirstAncestorOfClass("ScreenGui")
+	local details = mainGui and MainGuiLayout.Menu(mainGui, "SuperLuckyCastDetailsFrame")
+	if details then
+		details.Visible = false
 	end
 end
 
@@ -580,6 +623,7 @@ function FishingPower:hold(zone: BasePart?, humanoid: Humanoid?, root: BasePart?
 	if humanoid ~= self.humanoid then
 		-- New character: whatever we held belonged to the old one.
 		self.humanoid = humanoid
+		self:_cancelMeterRequest()
 		self:_setHolding(false)
 		self.castSeen = false
 		self:_dropCamera(true)
@@ -587,10 +631,17 @@ function FishingPower:hold(zone: BasePart?, humanoid: Humanoid?, root: BasePart?
 	end
 	if casting then
 		self.castSeen = true
+		self:_cancelMeterRequest()
 		self:_setHolding(false)
 		self:_dropCamera(false) -- the cast camera has it now
 		self:setActive(false, true) -- the cast keeps the bed that started with the bar
 		return
+	end
+	if zone then
+		local mainGui = self.frame and self.frame:FindFirstAncestorOfClass("ScreenGui")
+		if mainGui and MainGuiLayout.IsBoothMenuOpen(mainGui) then
+			zone = nil
+		end
 	end
 	-- During the tutorial the zone only plants you in its fishing steps (Configs/Tutorial); the
 	-- error shows once per visit.
@@ -603,26 +654,33 @@ function FishingPower:hold(zone: BasePart?, humanoid: Humanoid?, root: BasePart?
 	elseif not zone then
 		self.tutorialWarned = false
 	end
-	if not (humanoid and root) or not zone or self.castSeen then
-		if self.holding and humanoid then
-			self.lockMovement(humanoid, false)
+	local canRequest = humanoid ~= nil and root ~= nil and zone ~= nil and not self.castSeen
+	if not canRequest then
+		self:_cancelMeterRequest()
+	elseif self.requestedZone ~= zone then
+		self:_cancelMeterRequest()
+		self.requestedZone = zone
+		self.nextMeterRequestAt = 0
+	end
+	if not (humanoid and root) or not zone or not self.meterId then
+		if self.requestedZone and os.clock() >= self.nextMeterRequestAt then
+			self.nextMeterRequestAt = os.clock() + 0.45
+			self.onMeterRequest(true)
 		end
-		self:_setHolding(false)
 		if not zone then
 			self.castSeen = false
 		end
-		self:_dropCamera(true)
-		self:_restoreGuis()
+		self:_releasePlayer(humanoid)
 		self:setActive(false)
 		return
 	end
 
 	if not self.holding then
-		self:_setHolding(true)
 		local stand = FishingZones.GetCastStand(zone, humanoid.HipHeight + root.Size.Y / 2)
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
 		root.CFrame = stand
+		self:_setHolding(true)
 		self:_takeCamera(stand)
 		self:_hideGuis()
 	end
@@ -704,15 +762,8 @@ function FishingPower:_step()
 		return
 	end
 	self.wormAt = nil
-	-- Triangle wave 0 -> 20 -> 0, eased so it moves a little quicker near +0 and +20
-	-- (t + a sin(2 pi t) / 2 pi: steepest at the ends, a gentler slope through the middle).
-	local phase = ((now - self.sweepStart) / (SWEEP_TIME * (1 - END_BOOST))) % 2
-	local t = if phase <= 1 then phase else 2 - phase
-	t += END_BOOST * math.sin(2 * math.pi * t) / (2 * math.pi)
-	-- Rest a couple of frames on each end so the pill really touches the top and bottom
-	-- (otherwise a frame step can skip past the very end).
-	t = math.clamp(t * (1 + 2 * END_REST) - END_REST, 0, 1)
-	self:_setPower(t * MAX_POWER)
+	local elapsed = if self.meterStartsAt then workspace:GetServerTimeNow() - self.meterStartsAt else 0
+	self:_setPower(FishingMeter.PowerAt(elapsed))
 end
 
 ------------------------------------------------------------------------
@@ -788,20 +839,58 @@ function FishingPower:_floatPower(power: number, color: Color3)
 	end)
 end
 
+function FishingPower:restartMeter()
+	self:_cancelMeterRequest()
+	self.locked = false
+end
+
+function FishingPower:openMeter(id: number, startsAt: number, character: Model, zone: BasePart)
+	if self.requestedZone and self.requestedZone == zone and self.humanoid and self.humanoid.Parent == character
+		and not self.pendingTap and (not self.meterId or id > self.meterId)
+	then
+		self.meterId = id
+		self.meterStartsAt = startsAt
+	end
+end
+
 function FishingPower:_tap()
-	if not self.shown or self.locked or not self.active or not self.ui then
+	local meterId, startsAt = self.meterId, self.meterStartsAt
+	if not meterId then
+		local now = os.clock()
+		if self.requestedZone and now >= self.nextCooldownAttemptAt then
+			self.nextCooldownAttemptAt = now + 1
+			self.onTap(nil)
+		end
 		return
 	end
-	if os.clock() - self.shownAt < TAP_GRACE then
+	if not self.shown or self.locked or not self.active or not self.ui or not startsAt then
+		return
+	end
+	if workspace:GetServerTimeNow() - startsAt < FishingMeter.TapGrace then
 		return
 	end
 	self.locked = true
-	self:_setWormFrame(false) -- the throw is decided; no more worms for this one
-	local power = math.round(self.power)
-	-- The server spends the ready worm when it accepts this tap.
-	if wormReady() then
-		power = RainbowWormsConfig.ForcedPower
+	self.pendingTap = meterId
+	self.onTap(meterId)
+	local token = self.token
+	task.delay(2.5, function()
+		if self.token == token and self.pendingTap == meterId then
+			self.pendingTap = nil
+			self.locked = false
+		end
+	end)
+end
+
+function FishingPower:resolveTap(meterId: number, power: number?): boolean
+	if self.pendingTap ~= meterId or not self.shown or not self.ui then
+		return false
 	end
+	self.pendingTap = nil
+	if power == nil then
+		self.locked = false
+		return false
+	end
+	self:_setWormFrame(false)
 	self:_setPower(power)
 	local rating = FishingPower.Rate(power)
 	local ui = self.ui
@@ -833,7 +922,7 @@ function FishingPower:_tap()
 		playSound("PowerClick", 0.7, 1)
 	end
 	if self.onReveal then
-		task.spawn(self.onReveal, power)
+		task.spawn(self.onReveal)
 	end
 
 	local token = self.token
@@ -847,9 +936,11 @@ function FishingPower:_tap()
 			self.onThrow()
 		end
 	end)
+	return true
 end
 
 function FishingPower:destroy()
+	self:_cancelMeterRequest()
 	self:_setHolding(false)
 	self.inputConn:Disconnect()
 	self.stepConn:Disconnect()

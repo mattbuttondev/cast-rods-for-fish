@@ -22,7 +22,7 @@ local StarterPlayer = game:GetService("StarterPlayer")
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local Configs = ReplicatedStorage:WaitForChild("Configs")
 local Titles = require(Configs:WaitForChild("Titles"))
-local Codes = require(Configs:WaitForChild("Codes"))
+local Codes = require(game:GetService("ServerStorage"):WaitForChild("RedeemCodes"))
 local Admin = require(Configs:WaitForChild("Admin"))
 
 local GUI_NAME = "OverheadGui"

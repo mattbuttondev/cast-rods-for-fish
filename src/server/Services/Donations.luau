@@ -15,7 +15,7 @@ local Purchases = require(script.Parent:WaitForChild("Purchases"))
 local Notifications = require(script.Parent:WaitForChild("Notifications"))
 local Overhead = require(script.Parent:WaitForChild("Overhead"))
 
--- Adds `robux` to the player's donation total. True once saved (for ProcessReceipt).
+-- Adds `robux` to the active player profile. Purchases saves the receipt and reward.
 function Shared.Grant(player: Player, robux: number): boolean
 	local data = Data.server[player]
 	if not data then
@@ -24,8 +24,12 @@ function Shared.Grant(player: Player, robux: number): boolean
 	local total = data.robuxDonated()
 	total = if typeof(total) == "number" and total == total then total else 0
 	data.robuxDonated(total + math.max(0, math.floor(robux)))
-	Overhead.Refresh(player)
-	Notifications.Send(player, "Success", "Thank you for supporting the game!", "None") -- the Robux purchase already played its sound
+	task.defer(function()
+		if player.Parent then
+			Overhead.Refresh(player)
+			Notifications.Send(player, "Success", "Thank you for supporting the game!", "None")
+		end
+	end)
 	return true
 end
 

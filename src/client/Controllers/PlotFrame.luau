@@ -18,6 +18,9 @@ local Shared = {}
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local GlobalEffects = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("GlobalEffects"))
+local GamepassesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Gamepasses"))
+local DOUBLE_CASH_ATTRIBUTE = GamepassesConfig.Attribute("DoubleCash")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
@@ -224,7 +227,8 @@ function Local.PaintCard(card: Frame, row: Row, placed: boolean)
 	end
 	local income = details and Local.Label(details, "Income")
 	if income then
-		income.Text = Local.FormatRate(row.rate)
+		local ownsDoubleCash = Players.LocalPlayer:GetAttribute(DOUBLE_CASH_ATTRIBUTE) == true
+		GamepassesConfig.PaintCashIncome(income, Local.FormatRate(row.rate), ownsDoubleCash)
 	end
 	card:SetAttribute("CreatureId", row.id)
 	local image = Local.Find(card, "Image")
@@ -237,7 +241,7 @@ function Local.PaintCard(card: Frame, row: Row, placed: boolean)
 	local offer = sellFrame and Local.Find(sellFrame, "Offer")
 	local price = offer and Local.Label(offer, "Price")
 	if price then
-		price.Text = Local.FormatCash(FishingCreatures.SellPrice(row.id))
+		price.Text = Local.FormatCash(FishingCreatures.SellPrice(row.id) * GlobalEffects.GetMultiplier("Cash"))
 	end
 	Local.SetConfirm(card, false)
 
@@ -364,7 +368,7 @@ end
 
 -- Hides the HUD around the open menu (Scripts/MainGuiLayout); the stats stay up.
 function Local.HideChrome()
-	hudHold:Hide(mainGui, plotFrame, { keepBadges = true })
+	hudHold:Hide(mainGui, plotFrame, { keepBadges = true, hideSettingsIcon = true })
 end
 
 function Local.RestoreChrome()
@@ -398,18 +402,25 @@ function Local.RestoreOtherGuis()
 end
 
 function Local.SetOpen(on: boolean)
-	if open == on then
+	if open == on or (on and MainGuiLayout.IsTraining()) then
 		return
+	end
+	if on then
+		if MainGuiLayout.IsBoothMenuOpen(mainGui) then
+			return
+		end
+		-- The Plot button can still be clicked while another menu slides the HUD away.
+		MainGuiLayout.CloseMenus()
 	end
 	open = on
 	if on then
 		Local.HideChrome()
 		Local.SuppressOtherGuis()
-		MenuMovement.Enable(mainGui)
 		BackpackGate.Hide("Plot")
 		scrolling.CanvasPosition = Vector2.zero
 		plotFrame.Visible = true
 		Local.Rebuild()
+		MenuMovement.Enable(mainGui)
 	else
 		plotFrame.Visible = false
 		Local.RestoreChrome()
@@ -553,6 +564,8 @@ function Shared.OnStart()
 	Data.client.inventory.Changed(Local.QueueRebuild)
 	Data.client.plotPets.Changed(Local.QueueRebuild)
 	Data.client.plotTier.Changed(Local.QueueRebuild)
+	player:GetAttributeChangedSignal(DOUBLE_CASH_ATTRIBUTE):Connect(Local.QueueRebuild)
+	ReplicatedStorage:GetAttributeChangedSignal(GlobalEffects.Attribute("Cash")):Connect(Local.QueueRebuild)
 
 	UserInputService.InputChanged:Connect(function(input: InputObject)
 		if input.UserInputType ~= Enum.UserInputType.MouseWheel or not Local.PointerOverList() then

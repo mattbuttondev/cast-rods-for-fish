@@ -6,7 +6,7 @@
 		                   otherwise         -> prompts Config.ProductId to buy a worm
 		Price.UsePrice     shown when they own enough: Count = Config.UseCost
 		Price.RobuxPrice   shown otherwise: the product's Robux price
-		LuckClaimed        replaces the button and price while a worm is ready for this cast
+		LuckClaimed        replaces the controls when a worm is ready and supplies the cast popup artwork
 		DetailsButton      opens MainGui.MainFrame.SuperLuckyCastDetailsFrame (closed by its header X or
 	                   the footer ConfirmButton); hidden with the button while LuckClaimed shows
 
@@ -17,6 +17,7 @@
 local Local = {}
 local Shared = {}
 
+local GuiService = game:GetService("GuiService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -25,6 +26,7 @@ local TweenService = game:GetService("TweenService")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local Config = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("RainbowWorms"))
+local GlobalEffects = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("GlobalEffects"))
 local Notify = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("Notify"))
 local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MainGuiLayout"))
 local MenuMovement = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MenuMovement"))
@@ -85,9 +87,14 @@ function Local.BindDetails(mainGui: ScreenGui, root: GuiObject, details: GuiButt
 	MenuMovement.Watch(frame)
 
 	local function setOpen(on: boolean)
-		frame.Visible = on
+		frame.Visible = on and not MainGuiLayout.IsTraining()
 	end
 
+	MainGuiLayout.TrainingChanged:Connect(function(active)
+		if active then
+			setOpen(false)
+		end
+	end)
 	details.Activated:Connect(function()
 		setOpen(true)
 	end)
@@ -158,6 +165,42 @@ function Local.AnimateRainbow(button: GuiObject)
 	end)
 end
 
+function Shared.ShowCastLuck(fishingGui: ScreenGui, amount: any)
+	local luck = GlobalEffects.ValidateMultiplier(amount)
+	if not luck then
+		return
+	end
+
+	local playerGui = player:FindFirstChildOfClass("PlayerGui")
+	local mainGui = playerGui and playerGui:FindFirstChild("MainGui")
+	local worm = mainGui and MainGuiLayout.WormPurchase(mainGui)
+	local template = worm and worm:FindFirstChild("LuckClaimed")
+	if not (template and template:IsA("ImageLabel")) then
+		return
+	end
+
+	local popup = template:Clone()
+	popup.Name = "CastLuckClaimed"
+	popup.AnchorPoint = Vector2.new(1, 0)
+	popup.Position = UDim2.fromScale(0.965, 0.045)
+	popup.Size = UDim2.fromScale(0.22, 0.105)
+	popup.ZIndex = 15
+	popup.Active = false
+	popup.Label.Text = GlobalEffects.FormatMultiplier(luck) .. "x LUCK"
+	local scale = popup:FindFirstChildOfClass("UIScale") or Instance.new("UIScale")
+	scale.Parent = popup
+	local animate = not GuiService.ReducedMotionEnabled
+	scale.Scale = if animate then 0.75 else 1
+	popup.Visible = true
+	popup.Parent = fishingGui
+	if animate then
+		TweenService:Create(scale, POP_IN, { Scale = 1 }):Play()
+	end
+	task.delay(1.25, function()
+		popup:Destroy()
+	end)
+end
+
 function Shared.OnStart()
 	local mainGui = player:WaitForChild("PlayerGui"):WaitForChild("MainGui") :: ScreenGui
 	mainGui.ResetOnSpawn = false
@@ -168,7 +211,9 @@ function Shared.OnStart()
 		root.Visible = false -- FishingPower shows it with the meter
 	end
 	local button = root:WaitForChild("PurchaseButton") :: GuiButton
+	local buttonLabel = button:WaitForChild("Label") :: TextLabel
 	local claimed = root:WaitForChild("LuckClaimed") :: GuiObject
+	local claimedLabel = claimed:WaitForChild("Label") :: TextLabel
 	local price = root:WaitForChild("Price") :: GuiObject
 	local details = root:FindFirstChild("DetailsButton") :: GuiObject?
 	local robuxPrice = price:FindFirstChild("RobuxPrice") :: TextLabel?
@@ -196,6 +241,10 @@ function Shared.OnStart()
 		if details then
 			details.Visible = not active
 		end
+		local globalLuck = GlobalEffects.GetMultiplier("Luck")
+		local wormLuckText = GlobalEffects.FormatMultiplier(Config.LuckWithBoost(globalLuck)) .. "x LUCK"
+		buttonLabel.Text = wormLuckText
+		claimedLabel.Text = wormLuckText
 		claimed.Visible = active
 		if usePrice then
 			usePrice.Visible = canUse
@@ -213,6 +262,7 @@ function Shared.OnStart()
 	paint()
 	Data.client.rainbowWorms.Changed(paint)
 	player:GetAttributeChangedSignal(Config.ReadyAttribute):Connect(paint)
+	ReplicatedStorage:GetAttributeChangedSignal(GlobalEffects.Attribute("Luck")):Connect(paint)
 
 	button.Activated:Connect(function()
 		if Local.Active() or prompting then

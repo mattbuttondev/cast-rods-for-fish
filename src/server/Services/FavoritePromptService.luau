@@ -2,6 +2,8 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data")).server
+local RateLimit = require(script.Parent.Parent.Utils.RateLimit)
+local allowRequest = RateLimit.new(2, 5)
 
 local Shared = {}
 
@@ -17,8 +19,8 @@ function Shared.OnStart()
 	remote.Name = "MarkGameFavorited"
 	remote.OnServerEvent:Connect(function(player: Player)
 		-- This client report only suppresses reminders for the sender.
-		local data = Data.Service:waitForData(player)
-		if data and player.Parent == Players and data.gameFavorited() ~= true then
+		local data = Data[player]
+		if data and player.Parent == Players and allowRequest(player) and data.gameFavorited() ~= true then
 			data.gameFavorited(true)
 		end
 	end)

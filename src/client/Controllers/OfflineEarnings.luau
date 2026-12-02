@@ -55,6 +55,7 @@ local cashLabel: TextLabel?
 local earningsIcon: GuiObject? -- the popup's money icon: claimed cash flies out of it
 local awayLabel: TextLabel?
 local hudHold = MainGuiLayout.NewHudHold()
+local blockingMenus: { GuiObject } = {}
 local isOpen = false
 local prompting = false
 local counting = 0 -- token of the running count-up (0 = none)
@@ -175,9 +176,10 @@ function Local.SetOpen(open: boolean)
 		TweenService:Create(scale, POP_IN, { Scale = 1 }):Play()
 		Local.CountUp()
 	else
-		-- Earnings only go to 0 when they're paid out (CLAIM or 2x), so closing = claimed: the
-		-- money flies from the popup's icon into the cash stat.
-		Local.FlyMoney()
+		-- Only animate a payout when the earnings were claimed.
+		if Local.Read("offlineEarnings") <= 0 then
+			Local.FlyMoney()
+		end
 		counting = 0
 		frame.Visible = false
 		hudHold:Restore()
@@ -186,11 +188,40 @@ end
 
 function Local.Sync()
 	local earned = Local.Read("offlineEarnings") > 0
-	-- Held back until the tutorial is complete (the earnings stay banked); one already open stays.
-	if earned and not isOpen and TutorialGate.InTutorial() then
+	if not earned or MainGuiLayout.IsTraining() or player:GetAttribute("CastingHere") then
+		Local.SetOpen(false)
 		return
 	end
-	Local.SetOpen(earned)
+	if not isOpen then
+		if TutorialGate.InTutorial() then
+			return
+		end
+		for _, menu in blockingMenus do
+			if menu.Visible then
+				return
+			end
+		end
+	end
+	Local.SetOpen(true)
+end
+
+function Local.WatchMenus()
+	local function watch(menu: GuiObject?)
+		if menu then
+			table.insert(blockingMenus, menu)
+			menu:GetPropertyChangedSignal("Visible"):Connect(function()
+				-- Check after the opening menu has finished taking over from the previous one.
+				task.defer(Local.Sync)
+			end)
+		end
+	end
+	for _, name in {
+		"IndexFrame", "PlotFrame", "SellFrame", "FoodShopFrame", "SettingsFrame", "ShopFrame",
+		"SupportFrame", "PowerFrame", "LevellingFrame", "SuperLuckyCastDetailsFrame",
+	} do
+		watch(MainGuiLayout.Menu(mainGui, name))
+	end
+	watch(MainGuiLayout.PowerSlider(mainGui))
 end
 
 -- $/s of the pets on the plot (same sum as the server's Plots.IncomeRate).
@@ -318,10 +349,19 @@ function Shared.OnStart()
 		end
 	end)
 
+	Local.WatchMenus()
+	MainGuiLayout.OnCloseMenus(function()
+		if isOpen then
+			Local.SetOpen(false)
+			task.defer(Local.Sync)
+		end
+	end)
+	player:GetAttributeChangedSignal("CastingHere"):Connect(Local.Sync)
 	Local.Sync()
 	Data.client.offlineEarnings.Changed(Local.Sync)
 	Data.client.offlineSeconds.Changed(Local.Paint)
 	Data.client.tutorialStep.Changed(Local.Sync) -- opens once the tutorial is complete
+	MainGuiLayout.TrainingChanged:Connect(Local.Sync)
 
 	task.spawn(Local.RunReminders)
 end
