@@ -11,6 +11,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local Config = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Donations"))
+local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
 local Purchases = require(script.Parent:WaitForChild("Purchases"))
 local Notifications = require(script.Parent:WaitForChild("Notifications"))
 local Overhead = require(script.Parent:WaitForChild("Overhead"))
@@ -39,7 +40,11 @@ function Shared.OnStart()
 			Purchases.Register(card.ProductId, function(player, receipt)
 				local spent = receipt and receipt.CurrencySpent
 				-- Always counts as a donation, even if Roblox reports 0 spent (e.g. a test).
-				return Shared.Grant(player, if typeof(spent) == "number" and spent > 0 then spent else 1)
+				local granted = Shared.Grant(player, if typeof(spent) == "number" and spent > 0 then spent else 1)
+				local announcement = if granted and typeof(spent) == "number" and spent >= 0 and spent < math.huge
+					then `donated {NumberFormat.Commas(spent)} Robux`
+					else nil
+				return granted, announcement
 			end)
 		end
 	end

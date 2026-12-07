@@ -1,7 +1,7 @@
 --[[
 	FishingCreatures
 	Catchable animals. Catalog (Id, DisplayName, weights, pay, rarity, size) lives in
-	Configs.Creatures. Meshes are Assets.Models.Creatures with Name = Id; MouthPoint and
+	Configs.Creatures. Server templates are keyed by catalog Id; MouthPoint and
 	joint/swing groups stay on the model.
 	The head points along the model's -X, the back along +Y. Parts outside Body/Tail/Fin
 	groups (shells, heads, gills...) ride rigidly with the Body.
@@ -23,12 +23,17 @@ local Local = {}
 local Shared = {}
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local isServer = game:GetService("RunService"):IsServer()
 
 local CreaturesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Creatures"))
 local CreatureVariants = require(script.Parent:WaitForChild("CreatureVariants"))
+local CreatureEffects = require(script.Parent:WaitForChild("CreatureEffects"))
 local Rarities = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Rarities"))
-local Models = ReplicatedStorage:WaitForChild("Assets"):WaitForChild("Models")
-local Creatures = Models:WaitForChild("Creatures")
+local CreatureThumbnails = require(script.Parent:WaitForChild("CreatureThumbnails"))
+local serverLibrary = if isServer then game:GetService("ServerStorage"):WaitForChild("Creatures") else nil
+Shared.CatchDeliveryName = "CatchModelDelivery"
+Shared.HeldCacheName = "HeldCreatureCache"
 
 local V = Vector3.new
 local rad, sin, TAU = math.rad, math.sin, math.pi * 2
@@ -45,6 +50,13 @@ local LEG_SWING = 22 -- degrees legs paddle at full thrash (about a third of tha
 local LEG_SPEED = 1.7 -- legs paddle this many times faster than the tail beat
 local SEG_SWING = 7 -- degrees each body segment bends at rest (scaled up by thrash)
 local SEG_LAG = 0.9 -- radians each segment trails the one before it
+
+-- A lateral wave travels through the body and tail of these creatures.
+local SEGMENT_MOTION: { [string]: { yaw: number, pitch: number, lag: number } } = {
+	AbyssalCorallisk = { yaw = rad(14), pitch = rad(4), lag = 1.05 },
+	PlumeSerpent = { yaw = rad(12), pitch = rad(4), lag = 0.85 },
+	MagmaCoil = { yaw = rad(14), pitch = rad(3), lag = 0.95 },
+}
 
 -- Head frame (LookVector = head, UpVector = back) from model space (head = -X, back = +Y).
 local MODEL_TO_HEAD = CFrame.fromMatrix(Vector3.zero, V(0, 0, 1), V(0, 1, 0), V(-1, 0, 0))
@@ -70,8 +82,6 @@ local STAND_UP: { [string]: CFrame } = {
 local HOLD_PALM = 0.3
 local HOLD_CLEAR = 0.6
 
-local byId: { [string]: Model } = {}
-
 local Creature = {}
 Creature.__index = Creature
 
@@ -79,37 +89,6 @@ function Local.NumberAttribute(instance: Instance, name: string, default: number
 	local value = instance:GetAttribute(name)
 	return if typeof(value) == "number" then value else default
 end
-
-function Local.IndexModel(model: Instance)
-	if not model:IsA("Model") then
-		return
-	end
-	-- Mesh assets are named by their catalog Id.
-	if CreaturesConfig.Get(model.Name) then
-		byId[model.Name] = model
-	end
-end
-
-function Local.RebuildIndex()
-	table.clear(byId)
-	for _, child in Creatures:GetChildren() do
-		Local.IndexModel(child)
-	end
-end
-
-Local.RebuildIndex()
-Creatures.ChildAdded:Connect(function(child)
-	task.defer(function()
-		Local.IndexModel(child)
-	end)
-end)
-Creatures.ChildRemoved:Connect(function(child)
-	for id, model in byId do
-		if model == child then
-			byId[id] = nil
-		end
-	end
-end)
 
 -- Catalog entry of the base creature, for an id or a variant key.
 function Local.Entry(key: any)
@@ -158,7 +137,7 @@ function Shared.RepeatUpgrade(key: string, lastKey: string?): string?
 	local ranks = Shared.StageRanks(Shared.StageOf(base) or 0)
 	local found = false
 	for _, entry in ranks do
-		if found and Shared.Template(entry.Id) then
+		if found and Shared.Exists(entry.Id) then
 			return CreatureVariants.Key(entry.Id, traits)
 		end
 		if entry.Id == base then
@@ -180,22 +159,62 @@ function Shared.IdOf(model: Model): string?
 	return nil
 end
 
--- Mesh template for a catalog Id.
+-- The full catalog stays on the server. Only the current catch is delivered to the client.
 function Shared.Template(key: string): Model?
 	local id = Shared.BaseId(key)
 	if not id then
 		return nil
 	end
-	local model = byId[id]
-	if model and model.Parent then
-		return model
+	local container: Instance? = serverLibrary
+	if not isServer then
+		local player = Players.LocalPlayer
+		local gui = player and player:FindFirstChildOfClass("PlayerGui")
+		container = gui and gui:FindFirstChild(Shared.CatchDeliveryName)
 	end
-	local child = Creatures:FindFirstChild(id)
-	if child and child:IsA("Model") then
-		Local.IndexModel(child)
-		return byId[id]
+	local model = container and container:FindFirstChild(id)
+	if not (model and model:IsA("Model")) then
+		return nil
+	end
+	if not isServer then
+		-- The model may arrive before its descendants.
+		local expected = model:GetAttribute("DeliverySize")
+		if typeof(expected) ~= "number" or #model:GetDescendants() < expected then
+			return nil
+		end
+	end
+	return model
+end
+
+function Shared.WaitForTemplate(key: string, timeout: number, current: () -> boolean): Model?
+	local deadline = os.clock() + timeout
+	while current() do
+		local model = Shared.Template(key)
+		if model or os.clock() >= deadline then
+			return model
+		end
+		task.wait(0.08)
 	end
 	return nil
+end
+
+function Shared.HasThumbnail(key: string): boolean
+	return CreatureThumbnails.Get(key) ~= nil
+end
+
+function Shared.ShowThumbnail(view: ImageLabel, key: string)
+	CreatureThumbnails.Show(view, key)
+end
+
+function Shared.ShowCatchThumbnail(holder: GuiObject, key: string)
+	local thumbnail = Instance.new("ImageLabel")
+	thumbnail.Name = "CatchThumbnail"
+	thumbnail.AnchorPoint = Vector2.new(0.5, 1)
+	thumbnail.Position = UDim2.fromOffset(0, -160)
+	thumbnail.Size = UDim2.fromOffset(152, 152)
+	thumbnail.BackgroundTransparency = 1
+	thumbnail.ZIndex = holder.ZIndex + 1
+	Shared.ShowThumbnail(thumbnail, key)
+	thumbnail.Parent = holder
 end
 
 -- The canonical form of an id or variant key, or nil if the creature or traits are unknown.
@@ -271,13 +290,13 @@ function Shared.StageName(stage: number?): string
 	return if typeof(stage) == "number" then `Stage {stage}` else "Other"
 end
 
--- Catchable entries (in the pool: CatchWeight > 0, with a mesh in Assets.Models.Creatures),
+-- Catchable entries (in the pool: CatchWeight > 0, with an active template),
 -- in config order.
 function Shared.All(): { any }
 	local list = {}
 	for _, entry in CreaturesConfig.List do
 		local weight = entry.CatchWeight
-		if typeof(weight) == "number" and weight > 0 and Shared.Template(entry.Id) then
+		if typeof(weight) == "number" and weight > 0 and Shared.Exists(entry.Id) then
 			table.insert(list, entry)
 		end
 	end
@@ -289,27 +308,6 @@ function Shared.StageOf(id: string): number?
 	local entry = Local.Entry(id)
 	local stage = entry and entry.Stage
 	return if typeof(stage) == "number" then stage else nil
-end
-
--- Shows creature `id` in a ViewportFrame the way every GUI does (Scripts/CreatureIcon).
--- (A variant key shows the mutation's colours; icons are framed to fit, so size doesn't show.)
-function Shared.MountIcon(view: ViewportFrame, key: string)
-	local id = Shared.BaseId(key)
-	if not id then
-		return nil
-	end
-	return require(script.Parent:WaitForChild("CreatureIcon")).Mount(view, id, function(model: Model)
-		CreatureVariants.ApplyLook(model, key, false)
-	end)
-end
-
-function Shared.WatchIcon(view: ViewportFrame, key: string)
-	local id = Shared.BaseId(key)
-	if id then
-		require(script.Parent:WaitForChild("CreatureIcon")).Watch(view, id, function(model: Model)
-			CreatureVariants.ApplyLook(model, key, false)
-		end)
-	end
 end
 
 -- The stage a cast of `distance` studs (from the cast stand) lands in: 1 .. stage count.
@@ -371,7 +369,7 @@ function Shared.BaitOdds(baitId: string?, stage: number, depth: number?, who: an
 	local recent = if who ~= nil then recentCatches[who] else nil
 	local total, odds = 0, {}
 	for rank, entry in ranks do
-		if rank <= cap and Shared.Template(entry.Id) then
+		if rank <= cap and Shared.Exists(entry.Id) then
 			local weight = BaitsConfig.RankWeight(rank, aim)
 			if recent then
 				for index, id in recent do
@@ -420,7 +418,11 @@ function Shared.Pick(baitId: string?, stage: number?, depth: number?, who: any?)
 end
 
 function Shared.Exists(id: string): boolean
-	return Shared.Template(id) ~= nil
+	if isServer then
+		return Shared.Template(id) ~= nil
+	end
+	local base = Shared.BaseId(id)
+	return base ~= nil and Shared.HasThumbnail(base)
 end
 
 -- Income of an id or variant key: base x mutation x size^1.8, rounded to a whole number.
@@ -452,7 +454,7 @@ function Shared.Odds(id: string): number
 	local total = 0
 	for _, other in CreaturesConfig.List do
 		local otherWeight = if other.Stage == entry.Stage then other.CatchWeight else 0
-		if typeof(otherWeight) == "number" and otherWeight > 0 and Shared.Template(other.Id) then
+		if typeof(otherWeight) == "number" and otherWeight > 0 and Shared.Exists(other.Id) then
 			total += otherWeight
 		end
 	end
@@ -628,6 +630,20 @@ function Shared.FitToHold(model: Model)
 	end
 end
 
+function Shared.AttachHeldModel(model: Model, handle: BasePart)
+	local offset = model:GetAttribute("HeldOffset")
+	assert(typeof(offset) == "CFrame", "Held model has no prepared offset")
+	model:PivotTo(handle.CFrame * offset)
+	for _, instance in model:GetDescendants() do
+		if instance:IsA("BasePart") then
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0 = handle
+			weld.Part1 = instance
+			weld.Parent = instance
+		end
+	end
+end
+
 -- Clones the creature at its normal size (grown by its size and recoloured for its mutation
 -- when `id` is a variant key), into `parent` (default workspace).
 function Shared.Spawn(id: string, parent: Instance?)
@@ -761,6 +777,7 @@ function Local.Bind(self, model: Model, frame: CFrame, claim: boolean)
 			dir = if dir.Magnitude > 1e-3 then dir.Unit else V(0, -1, 0)
 			local foreAxis = dir:Cross(V(1, 0, 0))
 			foreAxis = if foreAxis.Magnitude > 1e-3 then foreAxis.Unit else V(0, 0, 1)
+			local follow = child:GetAttribute("FollowSegment")
 			table.insert(self.legs, {
 				key = key,
 				joint = joint,
@@ -768,6 +785,7 @@ function Local.Bind(self, model: Model, frame: CFrame, claim: boolean)
 				x = joint.Position.X,
 				phase = 0, -- set below, once every leg is known
 				foreAxis = foreAxis,
+				follow = if typeof(follow) == "string" then "seg:" .. follow else nil,
 				-- Turning about the body's long axis this way raises the foot.
 				liftSign = if dir.Z > 0 then -1 else 1,
 			})
@@ -799,10 +817,21 @@ function Local.Bind(self, model: Model, frame: CFrame, claim: boolean)
 		end
 	end
 	-- Body segments, head to tail.
+	local baseId = if self.id then CreatureVariants.BaseOf(self.id) else ""
+	self.segmentMotion = SEGMENT_MOTION[baseId]
 	self.segments = {}
-	while model:FindFirstChild("Segment" .. (#self.segments + 1)) do
+	while true do
 		local name = "Segment" .. (#self.segments + 1)
-		table.insert(self.segments, { key = "seg:" .. name, joint = (add(name, "seg:" .. name)) })
+		local segment = model:FindFirstChild(name)
+		if not segment then
+			break
+		end
+		local key = "seg:" .. name
+		table.insert(self.segments, {
+			key = key,
+			joint = add(name, key),
+			bendScale = Local.NumberAttribute(segment, "BendScale", 1),
+		})
 	end
 	-- Swinging parts: heads, arms, fins, tail tips that sway (and flail when it thrashes).
 	self.swings = {}
@@ -846,6 +875,7 @@ function Local.Bind(self, model: Model, frame: CFrame, claim: boolean)
 			table.insert(self.groups, "body")
 		end
 	end
+	self.effects = CreatureEffects.Bind(model, baseId, frame, self.parts, self.rests)
 end
 
 function Local.Around(joint: CFrame, rotation: CFrame): CFrame
@@ -906,6 +936,22 @@ function Creature:Pose(base: CFrame, thrash: number?, gait: { stride: number, sw
 		pecL = base * pecRotation(self.pecLJoint, self.pecLSide),
 		pecR = base * pecRotation(self.pecRJoint, self.pecRSide),
 	}
+	-- Each segment inherits the previous bend, so the wave travels from the root to the tip.
+	local chain = CFrame.identity
+	local count = #self.segments
+	local motion = self.segmentMotion
+	local lag = if motion then motion.lag else SEG_LAG
+	local yaw = if motion then motion.yaw else rad(SEG_SWING) * 0.3
+	local pitch = if motion then motion.pitch else rad(SEG_SWING)
+	local strength = if motion then 1 + 0.55 * thrash else swing
+	local pitchLead = if motion then 0.8 else 0
+	for i, seg in self.segments do
+		local phase = beat * 1.3 - i * lag
+		local amplitude = strength * (0.6 + 0.8 * i / count) * seg.bendScale
+		local rotation = CFrame.Angles(0, yaw * amplitude * sin(phase), pitch * amplitude * sin(phase + pitchLead))
+		chain = chain * Local.Around(seg.joint, rotation)
+		transforms[seg.key] = base * chain
+	end
 	-- Legs paddle about the hip: fore and aft with a little in and out, harder when thrashing.
 	if #self.legs > 0 then
 		if gait then
@@ -915,24 +961,17 @@ function Creature:Pose(base: CFrame, thrash: number?, gait: { stride: number, sw
 				local a = gait.stride + (leg.walkPhase or leg.phase)
 				local fore = CFrame.fromAxisAngle(leg.foreAxis, -legSwing * sin(a))
 				local lift = CFrame.Angles(leg.liftSign * legLift * math.max(0, math.cos(a)), 0, 0)
-				transforms[leg.key] = base * Local.Around(leg.joint, lift * fore)
+				local parent = transforms[leg.follow] or base
+				transforms[leg.key] = parent * Local.Around(leg.joint, lift * fore)
 			end
 		else
 			local legSwing = rad(LEG_SWING) * (0.35 + 0.65 * thrash)
 			for _, leg in self.legs do
 				local a = beat * LEG_SPEED + leg.phase
-				transforms[leg.key] = base * Local.Around(leg.joint, CFrame.Angles(legSwing * 0.35 * leg.side * math.cos(a), 0, legSwing * sin(a)))
+				local parent = transforms[leg.follow] or base
+				transforms[leg.key] = parent * Local.Around(leg.joint, CFrame.Angles(legSwing * 0.35 * leg.side * math.cos(a), 0, legSwing * sin(a)))
 			end
 		end
-	end
-	-- Segments: each bends from the one before, in a wave that grows toward the tail. The bend
-	-- is mostly in the head/back plane, which faces the camera while it dangles.
-	local chain = CFrame.identity
-	local count = #self.segments
-	for i, seg in self.segments do
-		local a = rad(SEG_SWING) * swing * sin(beat * 1.3 - i * SEG_LAG) * (0.6 + 0.8 * i / count)
-		chain = chain * Local.Around(seg.joint, CFrame.Angles(0, a * 0.3, a))
-		transforms[seg.key] = base * chain
 	end
 	-- Swinging parts: a slow sway when calm, flailing when it thrashes.
 	if #self.swings > 0 then
@@ -957,6 +996,9 @@ function Creature:Pose(base: CFrame, thrash: number?, gait: { stride: number, sw
 	end
 	for i, part in self.parts do
 		self.cframes[i] = transforms[self.groups[i]] * self.rests[i]
+	end
+	if self.effects then
+		CreatureEffects.Step(self.effects, self.cframes, os.clock() + self.phase)
 	end
 	workspace:BulkMoveTo(self.parts, self.cframes, Enum.BulkMoveMode.FireCFrameChanged)
 end

@@ -1,22 +1,4 @@
---[[
-	FoodShop (client)
-	The plot booth shop. Stand in the half circle in front of your booth and FoodShopFrame
-	opens; walk out of that circle, or press the X, to close it (opening scrolls the row to the equipped food). Closing with X stays
-	closed until you step out and back in. Walking stays on while it is open. Every other
-	interface is hidden and the stats bar stays up, the same way the index does. The admin
-	control stays in the top bar.
-
-	The row is one card per bait (Configs.Baits), rarest last. Each card shows a spinning
-	preview, the name, the rarity, its tier and Equip / Equipped / Buy. Buying and equipping
-	go through Remotes.BaitShop; owned, equipped and money come from Data.
-
-	FoodItems is a horizontal row of scale-sized cards, each locked to an aspect ratio.
-	UIListLayout padding is authored as 16px of this row at 1920×1080 (the row is 1304px
-	there). That same fraction of the live row is used on every device. The layout would
-	apply a scale to the canvas and grow the gaps with the scroll length, so the gap is
-	stored as an offset of that scaled 16px and the canvas width is the cards plus those gaps.
-]]
-
+-- Fishing equipment shop for the player's plot booth.
 local Local = {}
 local Shared = {}
 
@@ -30,6 +12,7 @@ local Workspace = game:GetService("Workspace")
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local Rarities = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Rarities"))
 local BaitsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Baits"))
+local RodsConfig = require(ReplicatedStorage.Configs.Rods)
 local BaitModels = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("BaitModels"))
 local BackpackGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("BackpackGate"))
 local MenuMovement = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MenuMovement"))
@@ -38,82 +21,34 @@ local Notify = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("N
 local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
 local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
--- 16px when this row is its 1920×1080 width. The fraction follows the row on every device.
 local PADDING_PX = 16
 local DESIGN_ROW_WIDTH = 1304
 
-type Bait = {
-	Id: string,
-	Name: string,
-	Rarity: string,
-	ShopTier: number,
-	Price: number,
-	Level: number,
-	Order: number,
-}
-
-type Spin = {
-	model: Model,
-	centre: Vector3,
-}
-
-type Card = {
-	bait: Bait,
-	view: ViewportFrame?,
-	spin: Spin?,
-	nameLabel: TextLabel?,
-	rarityLabel: TextLabel?,
-	equip: GuiObject?,
-	equipped: GuiObject?,
-	purchase: GuiObject?,
-	poor: GuiObject?,
-	priceLabels: { TextLabel },
-}
-
-local scrolling: ScrollingFrame
-local list: UIListLayout
+local activeRow
+local rows = {}
 local shop: Frame
 local mainGui: ScreenGui
-local hudHold = MainGuiLayout.NewHudHold() -- the HUD hidden while the menu is open
-local cards: { Card } = {}
+local selectedTabImage: string
+local idleTabImage: string
 local dismissed = false
--- ScreenGui -> whether it was enabled before the shop opened. BackpackGui is left to BackpackGate.
+local hudHold = MainGuiLayout.NewHudHold()
 local heldGuis: { [ScreenGui]: boolean } = {}
--- FishingGui children hidden while the shop is open. Admin lives in the top bar.
 local heldFishing: { [GuiObject]: boolean } = {}
-
-local KEEP_FISHING = {
-	AdminPanel = true,
-	Picker = true,
-}
+local KEEP_FISHING = { AdminPanel = true, Picker = true }
 
 function Local.Find(parent: Instance?, name: string): Instance?
-	if not parent then
-		return nil
-	end
-	return parent:FindFirstChild(name)
+	return parent and parent:FindFirstChild(name)
 end
 
-function Local.FormatCash(amount: number): string
-	return `${NumberFormat.Abbreviate(math.max(0, amount))}`
+function Local.Owned(row)
+	local owned = row.owned()
+	return if typeof(owned) == "table" then owned else {}
 end
 
-function Local.Owned(): { [string]: boolean }
-	local raw = Data.client.ownedBaits()
-	local owned = { [BaitsConfig.Default] = true }
-	if typeof(raw) == "table" then
-		for id, value in raw do
-			if value == true then
-				owned[id] = true
-			end
-		end
-	end
-	return owned
-end
-
-function Local.Equipped(): string
-	local id = Data.client.equippedBait()
-	return if typeof(id) == "string" and BaitsConfig.Get(id) then id else BaitsConfig.Default
+function Local.Equipped(row): string
+	local id = row.equipped()
+	return if row.catalog.Get(id) and (id == row.catalog.Default or Local.Owned(row)[id] == true)
+		then id else row.catalog.Default
 end
 
 function Local.Money(): number
@@ -121,7 +56,6 @@ function Local.Money(): number
 	return if typeof(money) == "number" then money else 0
 end
 
--- Inside the half circle in front of this player's (local-only) booth.
 function Local.AtBooth(root: BasePart): boolean
 	local booth = Workspace:FindFirstChild("PlotBooth")
 	local marking = booth and booth:FindFirstChild("FloorMarking")
@@ -142,7 +76,7 @@ function Local.AtBooth(root: BasePart): boolean
 		and height < 9
 end
 
-function Local.Gap(): number
+function Local.Gap(scrolling: ScrollingFrame): number
 	local window = scrolling.AbsoluteWindowSize.X
 	if window <= 0 then
 		return 0
@@ -151,8 +85,19 @@ function Local.Gap(): number
 	return math.round(PADDING_PX * window / DESIGN_ROW_WIDTH)
 end
 
-function Local.ScrollLength(): number
-	local gap = Local.Gap()
+function Local.ScrollLength(row): number
+	local scrolling, list = row.scroll, row.layout
+	local window = scrolling.AbsoluteWindowSize
+	local gap = Local.Gap(scrolling)
+	-- Card widths use the visible window so adding cards can't enlarge every card.
+	for _, card in row.cards do
+		local size = card.baseSize
+		local width = math.round(size.X.Scale * row.authoredCanvasScale * window.X + size.X.Offset)
+		local nextSize = UDim2.new(0, width, size.Y.Scale, size.Y.Offset)
+		if card.frame.Size ~= nextSize then
+			card.frame.Size = nextSize
+		end
+	end
 	if list.Padding.Scale ~= 0 or math.abs(list.Padding.Offset - gap) > 0.01 then
 		list.Padding = UDim.new(0, gap)
 	end
@@ -168,8 +113,9 @@ function Local.ScrollLength(): number
 	return math.ceil(sum + gaps * gap)
 end
 
-function Local.FitCanvas()
-	local width = Local.ScrollLength()
+function Local.FitCanvas(row)
+	local scrolling = row.scroll
+	local width = Local.ScrollLength(row)
 	if width <= 0 then
 		return
 	end
@@ -182,29 +128,31 @@ function Local.FitCanvas()
 end
 
 function Local.ScrollBy(delta: number)
+	local scrolling = activeRow.scroll
 	local limit = math.max(0, scrolling.AbsoluteCanvasSize.X - scrolling.AbsoluteWindowSize.X)
 	local nextX = math.clamp(scrolling.CanvasPosition.X + delta, 0, limit)
 	scrolling.CanvasPosition = Vector2.new(nextX, 0)
 end
 
--- Centres the equipped bait's card in the row (clamped to the ends). Cards are named by bait id.
+-- Centres the equipped item's card in the row (clamped to the ends). Cards are named by item id.
 -- Its offset is summed from the cards laid out before it (widths + gaps, as in ScrollLength):
 -- right after opening, the cards' AbsolutePositions haven't caught up with the layout yet.
 -- Returns false if the row hasn't been sized yet.
-function Local.ScrollToEquipped(): boolean
-	local card = scrolling:FindFirstChild(Local.Equipped())
+function Local.ScrollToEquipped(row): boolean
+	local scrolling = row.scroll
+	local card = scrolling:FindFirstChild(Local.Equipped(row))
 	local window = scrolling.AbsoluteWindowSize.X
 	if not (card and card:IsA("GuiObject")) or card.AbsoluteSize.X <= 0 or window <= 0 then
 		return false
 	end
-	local gap = Local.Gap()
+	local gap = Local.Gap(scrolling)
 	local cardX = 0
 	for _, child in scrolling:GetChildren() do
 		if child ~= card and child:IsA("GuiObject") and child.Visible and child.LayoutOrder < card.LayoutOrder then
 			cardX += child.AbsoluteSize.X + gap
 		end
 	end
-	local limit = math.max(0, Local.ScrollLength() - window)
+	local limit = math.max(0, Local.ScrollLength(row) - window)
 	local target = math.clamp(cardX + card.AbsoluteSize.X / 2 - window / 2, 0, limit)
 	scrolling.CanvasPosition = Vector2.new(target, 0)
 	return true
@@ -214,6 +162,7 @@ function Local.PointerOverRow(): boolean
 	if not shop.Visible then
 		return false
 	end
+	local scrolling = activeRow.scroll
 	local ancestor: Instance? = scrolling
 	while ancestor do
 		if ancestor:IsA("GuiObject") and not ancestor.Visible then
@@ -254,25 +203,30 @@ function Local.Button(parent: Instance, name: string): GuiObject?
 	return nil
 end
 
-function Local.MountPreview(view: ViewportFrame, id: string): Spin?
+function Local.MountPreview(view: ViewportFrame, model: Model?, isRod: boolean)
 	for _, child in view:GetChildren() do
 		if child:IsA("Model") or child:IsA("Camera") or child:IsA("BasePart") then
 			child:Destroy()
 		end
 	end
-	local model = BaitModels.Build(id)
 	if not model then
 		return nil
 	end
+	local bounds, size = model:GetBoundingBox()
+	-- Assets may be authored anywhere. Keep the actual pivot offset from the preview's centre.
+	local tilt = if isRod then CFrame.Angles(math.rad(52), 0, 0) else CFrame.identity
+	local previewPose = tilt * CFrame.new(-bounds.Position) * model:GetPivot()
+	model:PivotTo(previewPose)
 	model.Parent = view
-	local cf, size = model:GetBoundingBox()
+
 	local camera = Instance.new("Camera")
 	camera.FieldOfView = 30
 	local distance = math.max(size.X, size.Y, size.Z) * 2.6 + 0.4
-	camera.CFrame = CFrame.lookAt(cf.Position + Vector3.new(0, 0.08, distance), cf.Position)
+	local offset = if isRod then Vector3.new(1, 0.22, 0.5).Unit * distance else Vector3.new(0, 0.08, distance)
+	camera.CFrame = CFrame.lookAt(offset, Vector3.zero)
 	camera.Parent = view
 	view.CurrentCamera = camera
-	return { model = model, centre = cf.Position }
+	return { model = model, pose = previewPose }
 end
 
 -- Authored card for this rarity (templates are keyed by the shown rarity name, e.g.
@@ -309,62 +263,83 @@ function Local.FrameFor(templates: { [string]: GuiObject }, rarity: string): Gui
 	return template or templates.Common
 end
 
-function Local.BuildCards(templates: { [string]: GuiObject })
-	for _, entry in BaitsConfig.List do
-		local bait: Bait = entry
-		local template = Local.FrameFor(templates, bait.Rarity)
+function Local.BuildCards(row, cardName: string)
+	local templates = {}
+	for _, child in row.scroll:GetChildren() do
+		if child.Name == cardName and child:IsA("GuiObject") then
+			local rarity = Local.TextIn(child, "Rarity")
+			local label = if rarity then rarity.Text else "Common"
+			if not templates[label] then
+				templates[label] = child:Clone()
+			end
+			child:Destroy()
+		end
+	end
+
+	local isRod = cardName == "Rod"
+	for _, item in row.catalog.List do
+		local template = Local.FrameFor(templates, item.Rarity)
 		if not template then
 			continue
 		end
 		local card = template:Clone()
-		card.Name = bait.Id
-		card.LayoutOrder = bait.Order
-		local tierLabel = Local.TextIn(card, "TierContainer")
-		if tierLabel then
-			tierLabel.Text = `Tier {bait.ShopTier}`
+		card.Name = item.Id
+		card.LayoutOrder = item.Order
+		local name = Local.TextIn(card, "Name")
+		if name then
+			name.Text = item.Name
 		end
-		card.Visible = true
-		card.Parent = scrolling
-
-		local view = card:FindFirstChild("FoodModel")
-		local viewport = if view and view:IsA("ViewportFrame") then view else nil
-		local priceLabels = {}
+		local rarity = Local.TextIn(card, "Rarity")
+		if rarity then
+			rarity.Text = Rarities.Name(item.Rarity)
+		end
+		local stat = Local.TextIn(card, if isRod then "LuckContainer" else "TierContainer")
+		if stat then
+			stat.Text = if not isRod then `Tier {item.ShopTier}`
+				elseif item.Id == RodsConfig.Default then "Default"
+				else `+{RodsConfig.ExtraLuckOf(item.Id)} Luck`
+		end
+		local price = `${NumberFormat.Abbreviate(item.Price)}`
 		for _, buttonName in { "PurchaseButton", "InsufficientFundsButton" } do
 			local label = Local.TextIn(card, buttonName)
 			if label then
-				table.insert(priceLabels, label)
+				label.Text = price
 			end
 		end
-		table.insert(cards, {
-			bait = bait,
-			view = viewport,
-			spin = if viewport then Local.MountPreview(viewport, bait.Id) else nil,
-			nameLabel = Local.TextIn(card, "Name"),
-			rarityLabel = Local.TextIn(card, "Rarity"),
+
+		local view = card:FindFirstChild(cardName .. "Model")
+		local spin
+		if view and view:IsA("ViewportFrame") then
+			local model = if isRod then RodsConfig.Template(item.Id):Clone() else BaitModels.Build(item.Id)
+			spin = Local.MountPreview(view, model, isRod)
+		end
+		card.Visible = true
+		card.Parent = row.scroll
+		table.insert(row.cards, {
+			item = item,
+			frame = card,
+			baseSize = card.Size,
+			view = view,
+			spin = spin,
 			equip = Local.Button(card, "EquipButton"),
 			equipped = Local.Button(card, "EquippedButton"),
 			purchase = Local.Button(card, "PurchaseButton"),
 			poor = Local.Button(card, "InsufficientFundsButton"),
-			priceLabels = priceLabels,
 		})
+	end
+	for _, template in templates do
+		template:Destroy()
 	end
 end
 
-function Local.Paint()
-	local owned = Local.Owned()
-	local equipped = Local.Equipped()
+function Local.Paint(row)
+	local owned = Local.Owned(row)
+	local equipped = Local.Equipped(row)
 	local money = Local.Money()
-	for _, card in cards do
-		local bait = card.bait
-		if card.nameLabel then
-			card.nameLabel.Text = bait.Name
-		end
-		local price = Local.FormatCash(bait.Price)
-		for _, label in card.priceLabels do
-			label.Text = price
-		end
-		local isEquipped = bait.Id == equipped
-		local isOwned = owned[bait.Id] == true
+	for _, card in row.cards do
+		local item = card.item
+		local isEquipped = item.Id == equipped
+		local isOwned = item.Id == row.catalog.Default or owned[item.Id] == true
 		if card.equipped then
 			card.equipped.Visible = isEquipped
 		end
@@ -372,19 +347,19 @@ function Local.Paint()
 			card.equip.Visible = isOwned and not isEquipped
 		end
 		if card.purchase then
-			card.purchase.Visible = not isOwned and money >= bait.Price
+			card.purchase.Visible = not isOwned and money >= item.Price
 		end
 		if card.poor then
-			card.poor.Visible = not isOwned and money < bait.Price
+			card.poor.Visible = not isOwned and money < item.Price
 		end
 	end
 end
 
-function Local.PreviewVisible(view: GuiObject): boolean
+function Local.PreviewVisible(scrolling: ScrollingFrame, view: GuiObject): boolean
 	local left = scrolling.AbsolutePosition.X
 	local right = left + scrolling.AbsoluteWindowSize.X
-	local x0 = view.AbsolutePosition.X
-	return x0 + view.AbsoluteSize.X >= left and x0 <= right
+	local x = view.AbsolutePosition.X
+	return x + view.AbsoluteSize.X >= left and x <= right
 end
 
 -- Hides the HUD around the open menu (Scripts/MainGuiLayout); the stats stay up.
@@ -463,29 +438,41 @@ function Local.RestoreOtherGuis()
 	table.clear(heldGuis)
 end
 
+function Local.SelectRow(row)
+	activeRow = row
+	for _, item in rows do
+		local selected = item == row
+		item.scroll.Visible = selected
+		item.tab.Image = if selected then selectedTabImage else idleTabImage
+	end
+	Local.Paint(row)
+	row.scroll.CanvasPosition = Vector2.zero
+	task.defer(function()
+		for _ = 1, 2 do
+			if not shop.Visible or row ~= activeRow then
+				return
+			end
+			Local.FitCanvas(row)
+			if Local.ScrollToEquipped(row) then
+				return
+			end
+			RunService.Heartbeat:Wait()
+		end
+	end)
+end
+
 function Local.Open()
 	if shop.Visible then
 		return
 	end
-	-- Release the previous menu's HUD and GUI state before taking our own hold.
 	MainGuiLayout.CloseMenus("Booth")
 	Local.HideChrome()
 	Local.SuppressOtherGuis()
 	Local.HideFishingChrome()
 	MenuMovement.Enable(mainGui)
-	BackpackGate.Hide("FoodShop")
-	Local.Paint()
-	scrolling.CanvasPosition = Vector2.zero
+	BackpackGate.Hide("FishingShop")
 	shop.Visible = true
-	-- Size the canvas, then bring the equipped food into view (the row may need a frame to lay out).
-	task.defer(function()
-		Local.FitCanvas()
-		if not Local.ScrollToEquipped() then
-			RunService.Heartbeat:Wait()
-			Local.FitCanvas()
-			Local.ScrollToEquipped()
-		end
-	end)
+	Local.SelectRow(rows[1])
 end
 
 function Local.Close()
@@ -497,7 +484,7 @@ function Local.Close()
 	Local.RestoreFishingChrome()
 	Local.RestoreOtherGuis()
 	MenuMovement.Restore()
-	BackpackGate.Show("FoodShop")
+	BackpackGate.Show("FishingShop")
 end
 
 -- A cast starting closes this menu (MainGuiLayout.CloseMenus).
@@ -507,133 +494,135 @@ MainGuiLayout.OnCloseMenus(function()
 	end
 end)
 
+function Local.ConnectRow(row, remote: RemoteEvent)
+	local buying: { id: string, name: string, at: number }? = nil
+	row.owned.Changed(function()
+		local pending = buying
+		if pending and os.clock() - pending.at <= 5 and Local.Owned(row)[pending.id] then
+			buying = nil
+			Notify.Success(`Bought {pending.name}!`)
+		end
+		Local.Paint(row)
+	end)
+	row.equipped.Changed(function()
+		Local.Paint(row)
+	end)
+
+	local function onAction(item)
+		if item.Id == Local.Equipped(row) then
+			return
+		end
+		if item.Id == row.catalog.Default or Local.Owned(row)[item.Id] == true then
+			remote:FireServer("Equip", item.Id)
+		elseif Local.Money() >= item.Price then
+			buying = { id = item.Id, name = item.Name, at = os.clock() }
+			remote:FireServer("Buy", item.Id)
+		else
+			Notify.Error("Not enough money!")
+		end
+	end
+	for _, card in row.cards do
+		for _, button in { card.equip, card.purchase, card.poor } do
+			if button and button:IsA("GuiButton") then
+				button.Activated:Connect(function()
+					onAction(card.item)
+				end)
+			end
+		end
+	end
+
+	row.scroll.AutomaticCanvasSize = Enum.AutomaticSize.None
+	row.scroll.ScrollingEnabled = true
+	row.layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		Local.FitCanvas(row)
+	end)
+	row.scroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		task.defer(Local.FitCanvas, row)
+	end)
+	row.tab.Activated:Connect(function()
+		if shop.Visible and activeRow ~= row then
+			Local.SelectRow(row)
+		end
+	end)
+end
+
 function Shared.OnStart()
 	local player = Players.LocalPlayer
-	local playerGui = player:WaitForChild("PlayerGui")
-	local gui = playerGui:WaitForChild("MainGui")
+	local gui = player:WaitForChild("PlayerGui"):WaitForChild("MainGui")
 	if not gui:IsA("ScreenGui") then
 		return
 	end
 
-	local frame = MainGuiLayout.Menu(gui, "FoodShopFrame")
+	local frame = MainGuiLayout.Menu(gui, "FishingShopFrame")
 	local panel = Local.Find(frame, "Frame")
 	local header = Local.Find(panel, "Header")
 	local container = Local.Find(panel, "Container")
-	local scroll = Local.Find(container, "FoodItems")
+	local tabs = Local.Find(container, "Tabs")
+	local baits = Local.Find(container, "Baits")
+	local rods = Local.Find(container, "Rods")
+	local baitsTab = Local.Find(tabs, "BaitsTab")
+	local rodsTab = Local.Find(tabs, "RodsTab")
 	local closeButton = Local.Find(header, "CloseButton")
-	local template = scroll and scroll:FindFirstChild("FoodItem")
 	if not (
 		frame and frame:IsA("Frame")
-		and scroll and scroll:IsA("ScrollingFrame")
-		and template and template:IsA("GuiObject")
+		and baits and baits:IsA("ScrollingFrame")
+		and rods and rods:IsA("ScrollingFrame")
+		and baitsTab and baitsTab:IsA("ImageButton")
+		and rodsTab and rodsTab:IsA("ImageButton")
 		and closeButton and closeButton:IsA("GuiButton")
 	) then
-		warn("[FoodShop] MainGui is missing the food shop layout")
+		warn("[FishingShop] MainGui is missing the fishing shop layout")
 		return
 	end
 
-	local layout = scroll:FindFirstChildOfClass("UIListLayout")
-	if not layout then
-		warn("[FoodShop] FoodItems is missing a UIListLayout")
+	local baitLayout = baits:FindFirstChildOfClass("UIListLayout")
+	local rodLayout = rods:FindFirstChildOfClass("UIListLayout")
+	if not (baitLayout and rodLayout) then
+		warn("[FishingShop] Both shop tabs need a UIListLayout")
 		return
 	end
 
 	mainGui = gui
 	shop = frame
-	scrolling = scroll
-	list = layout
 	shop.Visible = false
 	MenuMovement.Watch(shop)
-	scrolling.AutomaticCanvasSize = Enum.AutomaticSize.None
-	scrolling.ScrollingEnabled = true
+	selectedTabImage = baitsTab.Image
+	idleTabImage = rodsTab.Image
+	local baitRow = {
+		scroll = baits, authoredCanvasScale = baits.CanvasSize.X.Scale, layout = baitLayout, tab = baitsTab, cards = {},
+		owned = Data.client.ownedBaits, equipped = Data.client.equippedBait, catalog = BaitsConfig,
+	}
+	local rodRow = {
+		scroll = rods, authoredCanvasScale = rods.CanvasSize.X.Scale, layout = rodLayout, tab = rodsTab, cards = {},
+		owned = Data.client.ownedRods, equipped = Data.client.equippedRod, catalog = RodsConfig,
+	}
+	rows = { baitRow, rodRow }
+	Local.BuildCards(baitRow, "Bait")
+	Local.BuildCards(rodRow, "Rod")
+	Local.SelectRow(baitRow)
 
-	local templates: { [string]: GuiObject } = {}
-	for _, child in scroll:GetChildren() do
-		if child.Name == "FoodItem" and child:IsA("GuiObject") then
-			local rarity = child:FindFirstChild("Rarity")
-			local name = if rarity and rarity:IsA("TextLabel") then rarity.Text else "Common"
-			if not templates[name] then
-				templates[name] = child:Clone()
-			end
+	local remotes = ReplicatedStorage:WaitForChild("Remotes")
+	Local.ConnectRow(baitRow, remotes:WaitForChild("BaitShop") :: RemoteEvent)
+	Local.ConnectRow(rodRow, remotes:WaitForChild("Rods") :: RemoteEvent)
+	Data.client.money.Changed(function()
+		if shop.Visible then
+			Local.Paint(activeRow)
 		end
-	end
-	for _, child in scroll:GetChildren() do
-		if child.Name == "FoodItem" then
-			child:Destroy()
-		end
-	end
-	Local.BuildCards(templates)
-	for _, source in templates do
-		source:Destroy()
-	end
-
-	list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(Local.FitCanvas)
-	scrolling:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-		task.defer(Local.FitCanvas)
 	end)
-	task.defer(Local.FitCanvas)
 
-	-- The bar is hidden and the row only scrolls on X, so the wheel would otherwise do nothing.
-	-- Buttons on the cards sink MouseWheel events, so this listens for the pointer over the row.
+	-- Handle the vertical mouse wheel over the active horizontal list, including its buttons.
 	UserInputService.InputChanged:Connect(function(input: InputObject)
-		if input.UserInputType ~= Enum.UserInputType.MouseWheel or not Local.PointerOverRow() then
-			return
-		end
-		local step = math.max(48, scrolling.AbsoluteWindowSize.X * 0.18)
-		Local.ScrollBy(-input.Position.Z * step)
-	end)
-
-	local remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("BaitShop")
-	-- The bait you just asked to buy; once the server says you own it, a "Bought X!" success
-	-- message shows with the normal success sound (not the cash one: no money is gained).
-	local buying: { id: string, name: string, at: number }? = nil
-	Data.client.ownedBaits.Changed(function()
-		local pending = buying
-		if pending and os.clock() - pending.at <= 5 and Local.Owned()[pending.id] then
-			buying = nil
-			Notify.Success(`Bought {pending.name}!`)
+		if input.UserInputType == Enum.UserInputType.MouseWheel and Local.PointerOverRow() then
+			local step = math.max(48, activeRow.scroll.AbsoluteWindowSize.X * 0.18)
+			Local.ScrollBy(-input.Position.Z * step)
 		end
 	end)
-	local function onAction(bait: Bait)
-		local owned = Local.Owned()
-		if bait.Id == Local.Equipped() then
-			return
-		end
-		if owned[bait.Id] then
-			remote:FireServer("Equip", bait.Id)
-		elseif Local.Money() >= bait.Price then
-			buying = { id = bait.Id, name = bait.Name, at = os.clock() }
-			remote:FireServer("Buy", bait.Id)
-		else
-			Notify.Error("Not enough money!")
-		end
-	end
-	for _, card in cards do
-		local bait = card.bait
-		for _, button in { card.equip, card.purchase, card.poor, card.equipped } do
-			if button and button:IsA("GuiButton") then
-				button.Activated:Connect(function()
-					onAction(bait)
-				end)
-			end
-		end
-	end
 
 	closeButton.Activated:Connect(function()
 		dismissed = true
 		Local.Close()
 	end)
 
-	local function paintIfOpen()
-		if shop.Visible then
-			Local.Paint()
-		end
-	end
-	Data.client.money.Changed(paintIfOpen)
-	Data.client.ownedBaits.Changed(paintIfOpen)
-	Data.client.equippedBait.Changed(paintIfOpen)
-
-	local lastPaint = 0
 	-- Shops turn their own ScreenGui back on from Heartbeat. Forcing it off after that,
 	-- before the frame is drawn, keeps them hidden without a flicker.
 	RunService.RenderStepped:Connect(function()
@@ -665,16 +654,12 @@ function Shared.OnStart()
 			return
 		end
 		local angle = os.clock() * 1.2
-		for _, card in cards do
+		for _, card in activeRow.cards do
 			local spin = card.spin
 			local view = card.view
-			if spin and view and Local.PreviewVisible(view) then
-				spin.model:PivotTo(CFrame.new(spin.centre) * CFrame.Angles(0, angle, 0) * CFrame.new(-spin.centre))
+			if spin and view and Local.PreviewVisible(activeRow.scroll, view) then
+				spin.model:PivotTo(CFrame.Angles(0, angle, 0) * spin.pose)
 			end
-		end
-		if os.clock() - lastPaint > 0.2 then
-			lastPaint = os.clock()
-			Local.Paint()
 		end
 	end)
 end

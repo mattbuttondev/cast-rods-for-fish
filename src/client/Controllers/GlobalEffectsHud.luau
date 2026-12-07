@@ -23,59 +23,8 @@ local function animateIn(ui)
 	ui.tween:Play()
 end
 
-local function mountLuckHelper(helper: GuiObject, button: GuiButton, card: GuiObject, gui: ScreenGui)
-	local overlay = Instance.new("ScreenGui")
-	overlay.Name = "LuckBoostTooltip"
-	-- Satchel draws BackpackGui at display order 120.
-	overlay.DisplayOrder = math.max(gui.DisplayOrder + 1, 121)
-	overlay.ScreenInsets = gui.ScreenInsets
-	overlay.SafeAreaCompatibility = gui.SafeAreaCompatibility
-	overlay.ClipToDeviceSafeArea = gui.ClipToDeviceSafeArea
-	overlay.ZIndexBehavior = gui.ZIndexBehavior
-	overlay.ResetOnSpawn = false
-	overlay.Parent = gui.Parent
-
-	-- Mirror the card's bounds so the helper keeps its authored size and offset.
-	local anchor = Instance.new("Frame")
-	anchor.Name = "LuckCardAnchor"
-	anchor.BackgroundTransparency = 1
-	anchor.Parent = overlay
-	helper.Visible = false
-	helper.Parent = anchor
-
-	local function align()
-		local position = card.AbsolutePosition - overlay.AbsolutePosition
-		local size = card.AbsoluteSize
-		anchor.Position = UDim2.fromOffset(position.X, position.Y)
-		anchor.Size = UDim2.fromOffset(size.X, size.Y)
-	end
-	card:GetPropertyChangedSignal("AbsolutePosition"):Connect(align)
-	card:GetPropertyChangedSignal("AbsoluteSize"):Connect(align)
-	overlay:GetPropertyChangedSignal("AbsolutePosition"):Connect(align)
-	align()
-
-	local function hide()
-		helper.Visible = false
-	end
-	local ancestor: Instance? = card
-	while ancestor and ancestor ~= gui do
-		if ancestor:IsA("GuiObject") then
-			ancestor:GetPropertyChangedSignal("Visible"):Connect(hide)
-		end
-		ancestor = ancestor.Parent
-	end
-	gui:GetPropertyChangedSignal("Enabled"):Connect(hide)
-	gui.Destroying:Once(function()
-		overlay:Destroy()
-	end)
-	button.MouseEnter:Connect(function()
-		helper.Visible = card.Visible and gui.Enabled
-	end)
-	button.MouseLeave:Connect(hide)
-end
-
 function Hud.OnStart()
-	local gui = Players.LocalPlayer:WaitForChild("PlayerGui"):WaitForChild("MainGui")
+	local gui = Players.LocalPlayer:WaitForChild("PlayerGui"):WaitForChild("GlobalEffectsGui")
 	local panel = gui:WaitForChild("BottomRightFrame"):WaitForChild("Effects")
 	local gradients = panel:WaitForChild("TierGradients")
 	local cards = {}
@@ -106,7 +55,13 @@ function Hud.OnStart()
 
 		local helper = if kind == "Luck" then card:FindFirstChild("HelperMessage") else nil
 		if button and helper and helper:IsA("GuiObject") then
-			mountLuckHelper(helper, button, card, gui)
+			helper.Visible = false
+			button.MouseEnter:Connect(function()
+				helper.Visible = card.Visible and gui.Enabled
+			end)
+			button.MouseLeave:Connect(function()
+				helper.Visible = false
+			end)
 		end
 
 		local scale = content:FindFirstChildOfClass("UIScale") or Instance.new("UIScale")

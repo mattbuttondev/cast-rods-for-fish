@@ -2,7 +2,7 @@
 	PurchaseSounds (client)
 	Plays the Purchase sound (Scripts/UiSounds) whenever a Robux purchase prompt finishes with a
 	purchase: developer products (donations, rainbow worms, 2x offline claim, shop packs) and
-	game passes. Money purchases play it where they happen (FoodShop baits, OfflineEarnings claim,
+	game passes. Money purchases play it where they happen (Fishing Shop baits and rods, OfflineEarnings claim,
 	PlotUpgradeSign upgrades).
 ]]
 

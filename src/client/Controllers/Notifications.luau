@@ -273,11 +273,28 @@ local function showRainbowWormGift(amount: any)
 	end)
 end
 
+local Countdown = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("Countdown"))
+
 function Shared.OnStart()
 	local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
 	playerGui:WaitForChild("MessagesGui")
 	Notify.Init()
 	-- Reinitialise the templates when MessagesGui is rebuilt on spawn.
+	local function watchCountdown()
+		local remotes = ReplicatedStorage:WaitForChild("Remotes")
+		local countdownRemote = remotes:WaitForChild(Countdown.RemoteName)
+		local function refresh()
+			Notify.SetCountdown(Countdown.Read(countdownRemote))
+		end
+		countdownRemote:GetAttributeChangedSignal(Countdown.StateAttribute):Connect(refresh)
+		playerGui.ChildAdded:Connect(function(child)
+			if child.Name == "MessagesGui" then
+				task.defer(refresh)
+			end
+		end)
+		refresh()
+	end
+	task.spawn(watchCountdown)
 	playerGui.ChildAdded:Connect(function(child)
 		if child.Name == "MessagesGui" then
 			task.defer(Notify.Init)
@@ -285,7 +302,7 @@ function Shared.OnStart()
 	end)
 
 	local remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Notify")
-	remote.OnClientEvent:Connect(function(kind: any, text: any, sound: any, animated: any, speed: any, displayTime: any, styles: any)
+	remote.OnClientEvent:Connect(function(kind: any, text: any, sound: any, animated: any, speed: any, displayTime: any, styles: any, senderId: any)
 		if kind == "AdminBoost" then
 			if typeof(text) == "string" and typeof(sound) == "number" and typeof(animated) == "number" then
 				showBoost(text, sound, animated)
@@ -303,11 +320,12 @@ function Shared.OnStart()
 			return
 		end
 		if typeof(kind) == "string" and typeof(text) == "string" then
-			local announcement = if kind == "Generic" then {
+			local announcement = if kind == "Generic" or kind == "AdminMessage" then {
 				animated = animated == true,
 				speed = if typeof(speed) == "string" then speed else nil,
 				displayTime = if typeof(displayTime) == "number" then displayTime else nil,
 				styles = if typeof(styles) == "string" then styles else nil,
+				senderId = if typeof(senderId) == "number" then senderId else nil,
 			} else nil
 			Notify.Show(kind, text, if typeof(sound) == "string" then sound else nil, announcement)
 			-- Money banners ("Sold for $X!") send money flying into the cash stat.

@@ -240,7 +240,7 @@ function Local.Start()
 		local adminGui = Instance.new("ScreenGui")
 		adminGui.Name = "AdminGui"
 		adminGui.ResetOnSpawn = false
-		adminGui.DisplayOrder = gui.DisplayOrder
+		adminGui.DisplayOrder = gui.Parent:WaitForChild("GlobalEffectsGui").DisplayOrder + 1
 		adminGui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
 		adminGui.SafeAreaCompatibility = Enum.SafeAreaCompatibility.None
 		adminGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -381,7 +381,7 @@ function Local.Start()
 		close.Parent = header
 
 		local nav = box(picker, "Navigation", card, 10)
-		local tabs = { "Fishing", "Plot", "Announcement", "Effects" }
+		local tabs = { "Fishing", "Plot", "Announcement", "Effects", "Countdown" }
 		local navButtons = {}
 		for _, name in tabs do
 			navButtons[name] = button(nav, "Nav" .. name, name, 16)
@@ -392,7 +392,8 @@ function Local.Start()
 		local plot = scroller(pages, "PlotPage", Enum.ScrollingDirection.Y)
 		local announcement = scroller(pages, "AnnouncementPage", Enum.ScrollingDirection.Y)
 		local effectsPage = scroller(pages, "EffectsPage", Enum.ScrollingDirection.Y)
-		for _, page in { fishing, plot, announcement, effectsPage } do
+		local countdownPage = scroller(pages, "CountdownPage", Enum.ScrollingDirection.Y)
+		for _, page in { fishing, plot, announcement, effectsPage, countdownPage } do
 			page.Position = UDim2.fromOffset(3, 3)
 			page.Size = UDim2.new(1, -6, 1, -6)
 			page.VerticalScrollBarInset = Enum.ScrollBarInset.Always
@@ -458,7 +459,53 @@ function Local.Start()
 			paint()
 		end
 
-		chipRow("Mutation", -2, VariantsConfig.Mutations, function()
+		do
+			local toggle = button(fishing, "ForceSecretCasts", "", 16)
+			toggle.LayoutOrder = -5
+			toggle.Size = UDim2.new(1, 0, 0, 42)
+
+			local pending = false
+			local function updateToggle()
+				local enabled = castRemote:GetAttribute("ForceSecretCasts") == true
+				toggle.Text = if pending then "Global Secret Casts · Updating…"
+					elseif enabled then "Global Secret Casts · On" else "Global Secret Casts · Off"
+				toggle.BackgroundColor3 = if enabled then purple else tile
+			end
+
+			castRemote:GetAttributeChangedSignal("ForceSecretCasts"):Connect(updateToggle)
+			updateToggle()
+			local setGlobalSecretCasts = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("SetGlobalSecretCasts") :: RemoteFunction
+			local Notify = require(Scripts:WaitForChild("Notify"))
+			toggle.Activated:Connect(function()
+				if pending then
+					return
+				end
+				pending = true
+				updateToggle()
+				local enabled = castRemote:GetAttribute("ForceSecretCasts") ~= true
+				local ok, updated, message = pcall(setGlobalSecretCasts.InvokeServer, setGlobalSecretCasts, enabled)
+				pending = false
+				updateToggle()
+				if not ok or updated ~= true then
+					Notify.Error(if ok and typeof(message) == "string" then message else "Could not update global Secret Casts. Try again.")
+				end
+			end)
+		end
+
+		-- Request a cast style from the server. Random keeps the usual Secret Cast roll.
+		do
+			local CastStyles = require(Scripts:WaitForChild("FishingCastStyles"))
+			local castEntries = { { Id = "Default" } }
+			for _, entry in CastStyles.PickerOrder do
+				table.insert(castEntries, { Id = entry.Id, Color = if entry.Id == "Secret" then Color3.fromHex("#FFD35C") else nil })
+			end
+			chipRow("Cast", -4, castEntries, function()
+				return player:GetAttribute("CastStyleTemp")
+			end, function(value)
+				player:SetAttribute("CastStyleTemp", value)
+			end)
+		end
+		chipRow("Mutation", -2,VariantsConfig.Mutations, function()
 			return selectedMutation
 		end, function(value)
 			selectedMutation = value
@@ -507,15 +554,16 @@ function Local.Start()
 			tileButton.LayoutOrder = order
 			catchButtons[id] = { Button = tileButton, Stroke = border }
 
-			local hasPreview = FishingCreatures.Template(id) ~= nil
+			local hasPreview = FishingCreatures.HasThumbnail(id)
 			if hasPreview then
-				local preview = Instance.new("ViewportFrame")
+				local preview = Instance.new("ImageLabel")
+				preview.ScaleType = Enum.ScaleType.Fit
 				preview.Name = "Preview"
 				preview.BackgroundTransparency = 1
 				preview.Position = UDim2.fromOffset(4, 3)
 				preview.Size = UDim2.new(1, -8, 1, -26)
 				preview.Parent = tileButton
-				FishingCreatures.WatchIcon(preview, id)
+				FishingCreatures.ShowThumbnail(preview, id)
 			end
 
 			local nameLabel = label(tileButton, "Title", name, 13)
@@ -563,6 +611,26 @@ function Local.Start()
 		local remotes = ReplicatedStorage:WaitForChild("Remotes")
 		local setTierRemote = remotes:WaitForChild("SetPlotTier")
 		local setZoneTierRemote = remotes:WaitForChild("SetZoneTier")
+
+		do
+			local grantRemote = remotes:WaitForChild("AdminGrantPets") :: RemoteEvent
+			local row = box(fishing, "PetGrants")
+			row.LayoutOrder = -3
+			row.Size = UDim2.new(1, 0, 0, 42)
+
+			local give = button(row, "GivePet", "Give pet", 16)
+			give.Size = UDim2.new(0.5, -4, 1, 0)
+			give.Activated:Connect(function()
+				grantRemote:FireServer("One", selectedCatch, selectedMutation, selectedSize)
+			end)
+
+			local giveAll = button(row, "GiveAllPets", "Give all pets", 16)
+			giveAll.Position = UDim2.new(0.5, 4, 0, 0)
+			giveAll.Size = UDim2.new(0.5, -4, 1, 0)
+			giveAll.Activated:Connect(function()
+				grantRemote:FireServer("All")
+			end)
+		end
 
 		local function tierSection(name: string, heading: string, description: string, first: number, last: number, get, remote)
 			local section = box(plot, name)
@@ -633,56 +701,8 @@ function Local.Start()
 				return if typeof(value) == "number" then TrainingZonesConfig.ClampTier(value) else TrainingZonesConfig.DefaultTier
 			end, setZoneTierRemote)
 
-		local announcementConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Announcements"))
-		local composer = box(announcement, "Composer")
-		composer.Position = UDim2.fromOffset(9, 8)
-		composer.Size = UDim2.new(1, -18, 0, 0)
-		composer.AutomaticSize = Enum.AutomaticSize.Y
-
-		local formLayout = Instance.new("UIListLayout")
-		formLayout.SortOrder = Enum.SortOrder.LayoutOrder
-		formLayout.Padding = UDim.new(0, 8)
-		formLayout.Parent = composer
-
-		local input = Instance.new("TextBox")
-		input.Name = "MessageInput"
-		input.AutoLocalize = false
-		input.AutomaticSize = Enum.AutomaticSize.Y
-		input.LayoutOrder = 2
-		input.BackgroundColor3 = tile
-		input.BorderSizePixel = 0
-		input.ClearTextOnFocus = false
-		input.Font = Enum.Font.FredokaOne
-		input.MultiLine = true
-		input.PlaceholderColor3 = pale
-		input.PlaceholderText = "Write an announcement…"
-		input.Size = UDim2.new(1, 0, 0, 72)
-		input.Text = ""
-		input.TextColor3 = white
-		input.TextSize = 16
-		input.TextWrapped = true
-		input.TextXAlignment = Enum.TextXAlignment.Left
-		input.TextYAlignment = Enum.TextYAlignment.Top
-		round(input, 8)
-		stroke(input, outline, 1, Enum.ApplyStrokeMode.Border)
-		local inputPadding = Instance.new("UIPadding")
-		inputPadding.PaddingTop = UDim.new(0, 8)
-		inputPadding.PaddingBottom = UDim.new(0, 8)
-		inputPadding.PaddingLeft = UDim.new(0, 9)
-		inputPadding.PaddingRight = UDim.new(0, 9)
-		inputPadding.Parent = input
-		local inputLimit = Instance.new("UISizeConstraint")
-		inputLimit.MaxSize = Vector2.new(math.huge, 190)
-		inputLimit.Parent = input
-		input.Parent = composer
-
-		local counter = label(composer, "CharacterCounter", "", 14)
-		counter.LayoutOrder = 1
-		counter.Size = UDim2.new(1, 0, 0, 18)
-		counter.TextXAlignment = Enum.TextXAlignment.Right
-
-		local function choiceRow(name: string, order: number, heading: string, choices: {any}, initial: any, suffix: string, changed: ((any) -> ())?, parent: Instance?)
-			local row = box(parent or composer, name)
+		local function choiceRow(name: string, order: number, heading: string, choices: {any}, initial: any, suffix: string, changed: ((any) -> ())?, parent: Instance)
+			local row = box(parent, name)
 			row.LayoutOrder = order
 			row.Size = UDim2.new(1, 0, 0, 65)
 			local caption = label(row, "Label", heading, 14)
@@ -715,151 +735,358 @@ function Local.Start()
 			end, select
 		end
 
-		local richText = require(Scripts:WaitForChild("AnnouncementRichText"))
-		local textEditor = require(Scripts:WaitForChild("AnnouncementTextEditor"))
-		local formattingHint = label(composer, "FormattingHint", "Select text to format it, or apply a style to the whole message.", 14)
-		formattingHint.LayoutOrder = 3
-		formattingHint.Size = UDim2.new(1, 0, 0, 19)
-		formattingHint.AutomaticSize = Enum.AutomaticSize.Y
-		formattingHint.TextWrapped = true
-		formattingHint.TextColor3 = pale
+		do
+			local announcementConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Announcements"))
+			local richText = require(Scripts:WaitForChild("AnnouncementRichText"))
+			local textEditor = require(Scripts:WaitForChild("AnnouncementTextEditor"))
 
-		local previewCard = box(composer, "PreviewCard", tile, 8)
-		previewCard.LayoutOrder = 6
-		previewCard.Size = UDim2.new(1, 0, 0, 0)
-		previewCard.AutomaticSize = Enum.AutomaticSize.Y
-		local previewHeading = label(previewCard, "Heading", "Preview", 13)
-		previewHeading.Position = UDim2.fromOffset(9, 5)
-		previewHeading.Size = UDim2.new(1, -18, 0, 18)
-		previewHeading.TextColor3 = pale
-		local preview = label(previewCard, "Message", "", 17)
-		preview.AutoLocalize = false
-		preview.Position = UDim2.fromOffset(9, 26)
-		preview.Size = UDim2.new(1, -18, 0, 0)
-		preview.AutomaticSize = Enum.AutomaticSize.Y
-		preview.TextWrapped = true
-		preview.TextYAlignment = Enum.TextYAlignment.Top
-		local previewPadding = Instance.new("UIPadding")
-		previewPadding.PaddingBottom = UDim.new(0, 8)
-		previewPadding.Parent = preview
-		local editor = textEditor.Attach(input, preview, announcementConfig.MaxCharacters)
+			local surface = Color3.fromHex("#292532")
+			local field = Color3.fromHex("#18151F")
+			local edge = Color3.fromHex("#463953")
+			local active = Color3.fromHex("#7550A6")
+			local muted = Color3.fromHex("#C6B9D5")
+			local success = Color3.fromHex("#92E8BB")
+			local errorColor = Color3.fromHex("#FF9FAF")
 
-		local function toolbar(name: string, order: number, commands: {string})
-			local row = box(composer, name)
-			row.LayoutOrder = order
-			row.Size = UDim2.new(1, 0, 0, 42)
-			local controls = {}
-			for index, command in commands do
-				local control = button(row, command, command, 14)
-				control.Position = UDim2.new((index - 1) / #commands, 2, 0, 0)
-				control.Size = UDim2.new(1 / #commands, -4, 1, 0)
-				controls[command] = control
+			announcement.Size = UDim2.new(1, -6, 1, -64)
+			local composer = box(announcement, "Composer")
+			composer.Position = UDim2.fromOffset(9, 8)
+			composer.Size = UDim2.new(1, -18, 0, 0)
+			composer.AutomaticSize = Enum.AutomaticSize.Y
+
+			local function stack(parent: Instance, spacing: number)
+				local layout = Instance.new("UIListLayout")
+				layout.SortOrder = Enum.SortOrder.LayoutOrder
+				layout.Padding = UDim.new(0, spacing)
+				layout.Parent = parent
+				return layout
 			end
-			return controls
-		end
 
-		local formatButtons = toolbar("Formatting", 4, { "Bold", "Italic", "Underline", "Clear" })
-		local paletteButtons = toolbar("Colors", 5, richText.Palette)
-		local flags = { Bold = 1, Italic = 2, Underline = 4 }
-		for name, flag in flags do
-			formatButtons[name].Activated:Connect(function()
-				editor.Toggle(flag)
+			local columns = stack(composer, 10)
+			local function section(name: string, order: number)
+				local sectionFrame = box(composer, name, surface, 12)
+				sectionFrame.LayoutOrder = order
+				sectionFrame.AutomaticSize = Enum.AutomaticSize.Y
+				stroke(sectionFrame, edge, 1, Enum.ApplyStrokeMode.Border)
+				local inset = Instance.new("UIPadding")
+				inset.PaddingTop = UDim.new(0, 12)
+				inset.PaddingBottom = inset.PaddingTop
+				inset.PaddingLeft = inset.PaddingTop
+				inset.PaddingRight = inset.PaddingTop
+				inset.Parent = sectionFrame
+				stack(sectionFrame, 8)
+				return sectionFrame
+			end
+
+			local editorCard = section("Editor", 1)
+			local deliveryCard = section("Delivery", 2)
+			local function fitComposer()
+				local split = composer.AbsoluteSize.X >= 590
+				columns.FillDirection = if split then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical
+				editorCard.Size = if split then UDim2.new(0.55, -5, 0, 0) else UDim2.new(1, 0, 0, 0)
+				deliveryCard.Size = if split then UDim2.new(0.45, -5, 0, 0) else UDim2.new(1, 0, 0, 0)
+			end
+			composer:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitComposer)
+			fitComposer()
+
+			local function heading(parent: Instance, name: string, text: string, order: number)
+				local item = label(parent, name, text, 18)
+				item.Size = UDim2.new(1, 0, 0, 24)
+				item.LayoutOrder = order
+				return item
+			end
+
+			local messageHeading = box(editorCard, "MessageHeading")
+			messageHeading.Size = UDim2.new(1, 0, 0, 24)
+			messageHeading.LayoutOrder = 1
+			local messageTitle = heading(messageHeading, "Heading", "Message", 1)
+			messageTitle.Size = UDim2.new(1, -66, 0, 24)
+			local counter = label(messageHeading, "CharacterCounter", "", 13)
+			counter.AnchorPoint = Vector2.new(1, 0)
+			counter.Position = UDim2.fromScale(1, 0)
+			counter.Size = UDim2.fromOffset(66, 24)
+			counter.TextXAlignment = Enum.TextXAlignment.Right
+
+			local input = Instance.new("TextBox")
+			input.Name = "MessageInput"
+			input.AutoLocalize = false
+			input.AutomaticSize = Enum.AutomaticSize.Y
+			input.LayoutOrder = 2
+			input.BackgroundColor3 = field
+			input.BorderSizePixel = 0
+			input.ClearTextOnFocus = false
+			input.Font = Enum.Font.FredokaOne
+			input.MultiLine = true
+			input.PlaceholderColor3 = muted
+			input.PlaceholderText = "Write an announcement…"
+			input.Size = UDim2.new(1, 0, 0, 82)
+			input.Text = ""
+			input.TextColor3 = white
+			input.TextSize = 16
+			input.TextWrapped = true
+			input.TextXAlignment = Enum.TextXAlignment.Left
+			input.TextYAlignment = Enum.TextYAlignment.Top
+			round(input, 8)
+			local inputBorder = stroke(input, edge, 1, Enum.ApplyStrokeMode.Border)
+			input.Focused:Connect(function()
+				inputBorder.Color = active
 			end)
-		end
-		formatButtons.Clear.Activated:Connect(editor.Clear)
-		for index, name in richText.Palette do
-			paletteButtons[name].Activated:Connect(function()
-				editor.SetColor(index - 1)
+			input.FocusLost:Connect(function()
+				inputBorder.Color = edge
 			end)
-		end
-		local function paintFormatting()
+			local inputPadding = Instance.new("UIPadding")
+			inputPadding.PaddingTop = UDim.new(0, 10)
+			inputPadding.PaddingBottom = inputPadding.PaddingTop
+			inputPadding.PaddingLeft = inputPadding.PaddingTop
+			inputPadding.PaddingRight = inputPadding.PaddingTop
+			inputPadding.Parent = input
+			input.Parent = editorCard
+
+			local function grid(parent: Instance, cells: number, height: number)
+				local layout = Instance.new("UIGridLayout")
+				layout.SortOrder = Enum.SortOrder.LayoutOrder
+				layout.CellPadding = UDim2.fromOffset(4, 4)
+				layout.CellSize = UDim2.new(1 / cells, -4, 0, height)
+				layout.FillDirectionMaxCells = cells
+				layout.Parent = parent
+			end
+
+			local function toolbar(name: string, order: number, commands: {string})
+				local row = box(editorCard, name)
+				row.LayoutOrder = order
+				local cells = math.min(4, #commands)
+				row.Size = UDim2.new(1, 0, 0, math.ceil(#commands / cells) * 42 - 4)
+				grid(row, cells, 38)
+				local controls = {}
+				for index, command in commands do
+					local control = button(row, command, command, 13)
+					control.LayoutOrder = index
+					controls[command] = control
+				end
+				return controls
+			end
+
+			local formatButtons = toolbar("Formatting", 3, { "Bold", "Italic", "Underline", "Clear" })
+			local paletteButtons = toolbar("Colors", 4, richText.Palette)
+			for name, color in richText.PaletteColors do
+				paletteButtons[name].TextColor3 = Color3.fromHex(color)
+			end
+			local rainbowButton = paletteButtons.Rainbow
+			local rainbowStyle = bit32.lshift(table.find(richText.Palette, "Rainbow") - 1, 3)
+			local rainbowSample = richText.Encode(table.create(#rainbowButton.Text, rainbowStyle))
+			rainbowButton.RichText = true
+			rainbowButton.Text = richText.Render(rainbowButton.Text, rainbowSample)
+
+			local previewCard = box(editorCard, "PreviewCard", field, 8)
+			previewCard.LayoutOrder = 5
+			previewCard.Size = UDim2.new(1, 0, 0, 0)
+			previewCard.AutomaticSize = Enum.AutomaticSize.Y
+			local previewHeading = label(previewCard, "Heading", "Preview", 14)
+			previewHeading.Position = UDim2.fromOffset(10, 6)
+			previewHeading.Size = UDim2.new(1, -108, 0, 32)
+			previewHeading.TextColor3 = muted
+			local replay = button(previewCard, "Replay", "Replay typing", 12)
+			replay.AnchorPoint = Vector2.new(1, 0)
+			replay.Position = UDim2.new(1, -6, 0, 6)
+			replay.Size = UDim2.fromOffset(92, 32)
+			replay.Visible = false
+			local preview = label(previewCard, "Message", "", 16)
+			preview.AutoLocalize = false
+			preview.Position = UDim2.fromOffset(10, 44)
+			preview.Size = UDim2.new(1, -20, 0, 32)
+			preview.AutomaticSize = Enum.AutomaticSize.Y
+			preview.TextWrapped = true
+			preview.TextYAlignment = Enum.TextYAlignment.Top
+			local previewPadding = Instance.new("UIPadding")
+			previewPadding.PaddingBottom = UDim.new(0, 10)
+			previewPadding.Parent = preview
+
+			local editor = textEditor.Attach(input, preview, announcementConfig.MaxCharacters)
+			local flags = { Bold = 1, Italic = 2, Underline = 4 }
 			for name, flag in flags do
-				formatButtons[name].BackgroundColor3 = if editor.HasFlag(flag) then purple else tile
+				formatButtons[name].Activated:Connect(function()
+					editor.Toggle(flag)
+				end)
 			end
+			formatButtons.Clear.Activated:Connect(editor.Clear)
 			for index, name in richText.Palette do
-				paletteButtons[name].BackgroundColor3 = if editor.HasColor(index - 1) then purple else tile
+				paletteButtons[name].Activated:Connect(function()
+					editor.SetColor(index - 1)
+				end)
 			end
-		end
-		editor.Changed:Connect(paintFormatting)
-		paintFormatting()
 
-		local speedRow, getSpeed = choiceRow("TypewriterSpeed", 8, "Typing speed",
-			announcementConfig.TypewriterSpeeds, announcementConfig.DefaultSpeed, "")
-		local _, getMode = choiceRow("DisplayMode", 7, "Message style", { "Static", "Typewriter" }, "Static", "", function(mode)
-			speedRow.Visible = mode == "Typewriter"
-		end)
-		local _, getDuration = choiceRow("DisplayTime", 9, "Read time", announcementConfig.DisplayTimes,
-			announcementConfig.DefaultDisplayTime, "s")
-
-		local send = button(composer, "Send", "Send", 15)
-		send.LayoutOrder = 10
-		send.Size = UDim2.new(1, 0, 0, 44)
-		local readyColor = Color3.fromHex("#287749")
-		local overLimitColor = Color3.fromHex("#FF9292")
-
-		local status = label(composer, "Status", "", 14)
-		status.LayoutOrder = 11
-		status.Size = UDim2.new(1, 0, 0, 23)
-		status.AutomaticSize = Enum.AutomaticSize.Y
-		status.TextWrapped = true
-		status.TextColor3 = pale
-
-		local sending = false
-		local function updateCounter()
-			local draft = input.Text
-			local length = utf8.len(draft)
-			local withinLimit = length ~= nil and length <= announcementConfig.MaxCharacters and #draft <= announcementConfig.MaxBytes
-			counter.Text = (if length then tostring(length) else "—") .. "/" .. announcementConfig.MaxCharacters
-			counter.TextColor3 = if withinLimit then pale else overLimitColor
-			local canSend = not sending and withinLimit and draft:find("%S") ~= nil
-			send.Interactable = canSend
-			send.BackgroundColor3 = if canSend then readyColor else tile
-		end
-		input:GetPropertyChangedSignal("Text"):Connect(updateCounter)
-		updateCounter()
-
-		send.Activated:Connect(function()
-			if sending then
-				return
+			local previewTween: Tween? = nil
+			local function resetPreview()
+				if previewTween then
+					previewTween:Cancel()
+					previewTween = nil
+				end
+				preview.MaxVisibleGraphemes = -1
 			end
-			local text = input.Text
-			if not text:find("%S") then
-				status.Text = "Enter an announcement first."
-				return
+			local function paintFormatting()
+				for name, flag in flags do
+					formatButtons[name].BackgroundColor3 = if editor.HasFlag(flag) then active else tile
+				end
+				for index, name in richText.Palette do
+					paletteButtons[name].BackgroundColor3 = if editor.HasColor(index - 1) then active else tile
+				end
+				preview.TextColor3 = if input.Text == "" then muted else white
+				resetPreview()
 			end
-			local length = utf8.len(text)
-			if not length or length > announcementConfig.MaxCharacters or #text > announcementConfig.MaxBytes then
-				status.Text = "Use up to " .. announcementConfig.MaxCharacters .. " characters."
-				return
+			editor.Changed:Connect(paintFormatting)
+			paintFormatting()
+
+			heading(deliveryCard, "Heading", "Delivery", 1)
+			local function choices(name: string, title: string, order: number, values: {any}, initial: any, cells: number, display: (any) -> string, changed: ((any) -> ())?)
+				local row = box(deliveryCard, name)
+				row.LayoutOrder = order
+				local height = math.ceil(#values / cells) * 44 - 4
+				row.Size = UDim2.new(1, 0, 0, height + 24)
+
+				local caption = label(row, "Label", title, 14)
+				caption.Size = UDim2.new(1, 0, 0, 20)
+				caption.TextColor3 = muted
+				local options = box(row, "Options")
+				options.Position = UDim2.fromOffset(0, 24)
+				options.Size = UDim2.new(1, 0, 0, height)
+				grid(options, cells, 40)
+
+				local selected = initial
+				local buttons = {}
+				local borders = {}
+				local function paint()
+					for key, option in buttons do
+						option.BackgroundColor3 = if key == selected then active else tile
+						borders[key].Color = if key == selected then Color3.fromHex("#B795E1") else edge
+					end
+				end
+				for index, value in values do
+					local option, border = button(options, tostring(value), display(value), 13)
+					option.LayoutOrder = index
+					buttons[value] = option
+					borders[value] = border
+					option.Activated:Connect(function()
+						selected = value
+						paint()
+						if changed then
+							changed(value)
+						end
+					end)
+				end
+				paint()
+				return row, function()
+					return selected
+				end
 			end
-			local remote = remotes:FindFirstChild("SendAnnouncement")
-			if not (remote and remote:IsA("RemoteFunction")) then
-				status.Text = "Announcements are unavailable. Try again."
-				return
+
+			local function updateBannerPreview(style: string)
+				editor.SetAdminBanner(style == announcementConfig.AdminBannerStyle)
 			end
-			sending = true
-			input:ReleaseFocus()
-			input.TextEditable = false
-			send.Text = "Sending…"
-			status.Text = ""
+			local _, getBannerStyle = choices("BannerStyle", "Banner style", 2, announcementConfig.BannerStyles,
+				announcementConfig.DefaultBannerStyle, 2, tostring, updateBannerPreview)
+			updateBannerPreview(getBannerStyle())
+			local speedRow, getSpeed = choices("TypewriterSpeed", "Typing speed", 4, announcementConfig.TypewriterSpeeds,
+				announcementConfig.DefaultSpeed, 5, function(speed)
+					return tostring(announcementConfig.SpeedMultiplier[speed]) .. "×"
+				end)
+			speedRow.Visible = false
+			local _, getMode = choices("DisplayMode", "Reveal", 3, { "Static", "Typewriter" }, "Static", 2, tostring, function(mode)
+				speedRow.Visible = mode == "Typewriter"
+				replay.Visible = speedRow.Visible
+				resetPreview()
+			end)
+			local _, getDuration = choices("DisplayTime", "Read time", 5, announcementConfig.DisplayTimes,
+				announcementConfig.DefaultDisplayTime, 4, function(seconds)
+					return tostring(seconds) .. "s"
+				end)
+			replay.Activated:Connect(function()
+				local draft = input.Text
+				if draft:find("%S") and utf8.len(draft) then
+					resetPreview()
+					local duration, count = announcementConfig.TypewriterTiming(preview.ContentText, getSpeed())
+					preview.MaxVisibleGraphemes = 0
+					previewTween = TweenService:Create(preview, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
+						MaxVisibleGraphemes = count,
+					})
+					previewTween:Play()
+				end
+			end)
+
+			local footer = box(pages, "AnnouncementFooter", surface, 10)
+			footer.AnchorPoint = Vector2.new(0, 1)
+			footer.Position = UDim2.new(0, 6, 1, -6)
+			footer.Size = UDim2.new(1, -12, 0, 50)
+			stroke(footer, edge, 1, Enum.ApplyStrokeMode.Border)
+			local function syncFooter()
+				footer.Visible = announcement.Visible
+			end
+			announcement:GetPropertyChangedSignal("Visible"):Connect(syncFooter)
+			syncFooter()
+
+			local send = button(footer, "Send", "Send", 15)
+			send.AnchorPoint = Vector2.new(1, 0.5)
+			send.Position = UDim2.new(1, -5, 0.5, 0)
+			send.Size = UDim2.fromOffset(100, 40)
+
+			local status = label(footer, "Status", "", 13)
+			status.Position = UDim2.fromOffset(10, 0)
+			status.Size = UDim2.new(1, -124, 1, 0)
+			status.TextWrapped = true
+
+			local sending = false
+			local function updateCounter()
+				local draft = input.Text
+				local length = utf8.len(draft)
+				local withinLimit = length ~= nil and length <= announcementConfig.MaxCharacters and #draft <= announcementConfig.MaxBytes
+				counter.Text = (if length then tostring(length) else "—") .. "/" .. announcementConfig.MaxCharacters
+				counter.TextColor3 = if withinLimit then muted else errorColor
+				local hasText = draft:find("%S") ~= nil
+				local canSend = not sending and withinLimit and hasText
+				replay.Interactable = withinLimit and hasText
+				send.Interactable = canSend
+				send.BackgroundColor3 = if canSend then purple else tile
+				send.TextColor3 = if canSend or sending then white else muted
+			end
+			input:GetPropertyChangedSignal("Text"):Connect(updateCounter)
 			updateCounter()
-			local ok, sent, message = pcall(remote.InvokeServer, remote, text, getMode() == "Typewriter", getSpeed(), getDuration(), editor.Styles())
-			sending = false
-			input.TextEditable = true
-			send.Text = "Send"
-			if ok and sent == true then
-				input.Text = ""
-			end
-			status.Text = if ok and typeof(message) == "string" then message else "Could not send. Try again."
-			updateCounter()
-		end)
+
+			send.Activated:Connect(function()
+				if sending or not send.Interactable then
+					return
+				end
+				local remote = remotes:FindFirstChild("SendAnnouncement")
+				if not (remote and remote:IsA("RemoteFunction")) then
+					status.TextColor3 = errorColor
+					status.Text = "Announcements are unavailable. Try again."
+					return
+				end
+
+				sending = true
+				input:ReleaseFocus()
+				input.TextEditable = false
+				send.Text = "Sending…"
+				status.Text = ""
+				updateCounter()
+				local ok, sent, message = pcall(remote.InvokeServer, remote, input.Text, getMode() == "Typewriter",
+					getSpeed(), getDuration(), editor.Styles(), getBannerStyle())
+				sending = false
+				input.TextEditable = true
+				send.Text = "Send"
+				if ok and sent == true then
+					input.Text = ""
+				end
+				status.TextColor3 = if ok and sent == true then success else errorColor
+				status.Text = if ok and typeof(message) == "string" then message else "Could not send. Try again."
+				updateCounter()
+			end)
+		end
 
 		do
 			local configs = ReplicatedStorage:WaitForChild("Configs")
 			local effects = require(configs:WaitForChild("GlobalEffects"))
 			local worms = require(configs:WaitForChild("RainbowWorms"))
-			local main = player:WaitForChild("PlayerGui"):WaitForChild("MainGui")
-			local gradients = main:WaitForChild("BottomRightFrame"):WaitForChild("Effects"):WaitForChild("TierGradients")
+			local effectsGui = player:WaitForChild("PlayerGui"):WaitForChild("GlobalEffectsGui")
+			local gradients = effectsGui:WaitForChild("BottomRightFrame"):WaitForChild("Effects"):WaitForChild("TierGradients")
 			local form = box(effectsPage, "EffectControls")
 			form.Position = UDim2.fromOffset(10, 10)
 			form.Size = UDim2.new(1, -20, 0, 0)
@@ -1146,7 +1373,262 @@ function Local.Start()
 			fitActions()
 		end
 
-		local tabPages = { Fishing = fishing, Plot = plot, Announcement = announcement, Effects = effectsPage }
+		do
+			local Countdown = require(Scripts:WaitForChild("Countdown"))
+			local richText = require(Scripts:WaitForChild("AnnouncementRichText"))
+			local announcementConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Announcements"))
+			local surface = Color3.fromHex("#292532")
+			local field = Color3.fromHex("#18151F")
+			local edge = Color3.fromHex("#463953")
+			local muted = Color3.fromHex("#C6B9D5")
+			local success = Color3.fromHex("#92E8BB")
+			local warning = Color3.fromHex("#FF9FAF")
+
+			local form = box(countdownPage, "CountdownForm", surface, 12)
+			form.Position = UDim2.fromOffset(9, 8)
+			form.Size = UDim2.new(1, -18, 0, 0)
+			form.AutomaticSize = Enum.AutomaticSize.Y
+			stroke(form, edge, 1, Enum.ApplyStrokeMode.Border)
+
+			local padding = Instance.new("UIPadding")
+			padding.PaddingTop = UDim.new(0, 12)
+			padding.PaddingBottom = padding.PaddingTop
+			padding.PaddingLeft = padding.PaddingTop
+			padding.PaddingRight = padding.PaddingTop
+			padding.Parent = form
+			local layout = Instance.new("UIListLayout")
+			layout.SortOrder = Enum.SortOrder.LayoutOrder
+			layout.Padding = UDim.new(0, 8)
+			layout.Parent = form
+
+			local function row(name: string, order: number, height: number)
+				local frame = box(form, name)
+				frame.LayoutOrder = order
+				frame.Size = UDim2.new(1, 0, 0, height)
+				return frame
+			end
+
+			local titleRow = row("Header", 1, 32)
+			local title = label(titleRow, "Title", "Countdown", 20)
+			title.Size = UDim2.new(1, -110, 1, 0)
+			local current = label(titleRow, "Current", "", 14)
+			current.AnchorPoint = Vector2.new(1, 0)
+			current.Position = UDim2.fromScale(1, 0)
+			current.Size = UDim2.fromOffset(106, 32)
+			current.TextXAlignment = Enum.TextXAlignment.Right
+
+			local inputRow = row("Message", 2, 84)
+			local messageLabel = label(inputRow, "Label", "Pinned message", 14)
+			messageLabel.Size = UDim2.new(1, 0, 0, 22)
+			messageLabel.TextColor3 = muted
+
+			local function fieldInput(parent: GuiObject, name: string, placeholder: string, default: string)
+				local input = Instance.new("TextBox")
+				input.Name = name
+				input.AutoLocalize = false
+				input.BackgroundColor3 = field
+				input.BorderSizePixel = 0
+				input.ClearTextOnFocus = false
+				input.Font = Enum.Font.FredokaOne
+				input.PlaceholderColor3 = muted
+				input.PlaceholderText = placeholder
+				input.Text = default
+				input.TextColor3 = white
+				input.TextSize = 16
+				round(input, 8)
+				stroke(input, edge, 1, Enum.ApplyStrokeMode.Border)
+				input.Parent = parent
+				return input
+			end
+
+			local message = fieldInput(inputRow, "MessageInput", "Write the message to show with the timer…", "")
+			message.Position = UDim2.fromOffset(0, 24)
+			message.Size = UDim2.new(1, 0, 0, 60)
+			message.TextWrapped = true
+			message.TextXAlignment = Enum.TextXAlignment.Left
+			local inset = Instance.new("UIPadding")
+			inset.PaddingLeft = UDim.new(0, 10)
+			inset.PaddingRight = inset.PaddingLeft
+			inset.Parent = message
+
+			local durationRow = row("Duration", 3, 66)
+			local function timeField(name: string, heading: string, x: number, default: string)
+				local caption = label(durationRow, name .. "Label", heading, 14)
+				caption.Position = UDim2.new(x, if x > 0 then 4 else 0, 0, 0)
+				caption.Size = UDim2.new(0.5, -4, 0, 22)
+				caption.TextColor3 = muted
+				local input = fieldInput(durationRow, name, "0", default)
+				input.Position = UDim2.new(x, if x > 0 then 4 else 0, 0, 24)
+				input.Size = UDim2.new(0.5, -4, 0, 42)
+				return input
+			end
+			local minutes = timeField("Minutes", "Minutes", 0, "1")
+			local seconds = timeField("Seconds", "Seconds", 0.5, "0")
+
+			local presets = row("Presets", 4, 40)
+			for index, duration in { 30, 60, 300, 600 } do
+				local name = if duration < 60 then duration .. "s" else math.floor(duration / 60) .. "m"
+				local chip = button(presets, "Preset" .. duration, name, 14)
+				chip.Position = UDim2.new((index - 1) / 4, 2, 0, 0)
+				chip.Size = UDim2.new(0.25, -4, 1, 0)
+				chip.Activated:Connect(function()
+					minutes.Text = tostring(math.floor(duration / 60))
+					seconds.Text = tostring(duration % 60)
+				end)
+			end
+
+			local function colorChoices(name: string, title: string, order: number)
+				local group = row(name, order, 0)
+				local heading = label(group, "Label", title, 14)
+				heading.Size = UDim2.new(1, 0, 0, 20)
+				heading.TextColor3 = muted
+				local options = box(group, "Options")
+				options.Position = UDim2.fromOffset(0, 24)
+				options.Size = UDim2.new(1, 0, 1, -24)
+
+				local grid = Instance.new("UIGridLayout")
+				grid.SortOrder = Enum.SortOrder.LayoutOrder
+				grid.CellPadding = UDim2.fromOffset(4, 4)
+				grid.Parent = options
+
+				local function fitChoices()
+					local columns = if group.AbsoluteSize.X >= 540 then 8 else 4
+					grid.FillDirectionMaxCells = columns
+					grid.CellSize = UDim2.new(1 / columns, -4, 0, 36)
+					local lines = math.ceil(#richText.Palette / columns)
+					group.Size = UDim2.new(1, 0, 0, 24 + lines * 40 - 4)
+				end
+				group:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitChoices)
+				fitChoices()
+
+				local selected = "Default"
+				local buttons = {}
+				local function select(value: string)
+					selected = value
+					for color, control in buttons do
+						control.BackgroundColor3 = if color == selected then purple else tile
+					end
+				end
+				for index, color in richText.Palette do
+					local choice = button(options, color, color, 13)
+					choice.LayoutOrder = index
+					local hex = richText.PaletteColors[color]
+					if hex then
+						choice.TextColor3 = Color3.fromHex(hex)
+					elseif color == "Rainbow" then
+						choice.RichText = true
+						choice.Text = richText.Render(color, string.rep(richText.ColorSymbol(color), #color))
+					end
+					buttons[color] = choice
+					choice.Activated:Connect(function()
+						select(color)
+					end)
+				end
+				select(selected)
+				return function()
+					return selected
+				end
+			end
+			local getMessageColor = colorChoices("MessageColor", "Message colour", 5)
+			local getTimerColor = colorChoices("TimerColor", "Timer colour", 6)
+
+			local actions = row("Actions", 7, 44)
+			local start = button(actions, "Start", "Start countdown", 15)
+			start.Size = UDim2.new(0.67, -4, 1, 0)
+			local stop = button(actions, "Stop", "Stop", 15)
+			stop.Position = UDim2.new(0.67, 4, 0, 0)
+			stop.Size = UDim2.new(0.33, -4, 1, 0)
+			local status = label(form, "Status", "", 14)
+			status.LayoutOrder = 8
+			status.Size = UDim2.new(1, 0, 0, 20)
+			status.AutomaticSize = Enum.AutomaticSize.Y
+			status.TextWrapped = true
+
+			local remote: RemoteFunction? = nil
+			local active: Countdown.Snapshot? = nil
+			local pending = false
+			local function durationSeconds(): number?
+				if not minutes.Text:match("^%d*$") or not seconds.Text:match("^%d*$") then
+					return nil
+				end
+				local min, sec = tonumber(minutes.Text) or 0, tonumber(seconds.Text) or 0
+				local total = min * 60 + sec
+				return if sec < 60 and total > 0 and total <= Countdown.MaxSeconds then total else nil
+			end
+
+			local function paint()
+				local remaining = if active then Countdown.SecondsLeft(active.endsAt) else 0
+				local running = remaining > 0
+				current.Text = if running then Countdown.Format(remaining) .. " left" else "No active timer"
+				current.TextColor3 = if running then success else muted
+				start.Text = if pending then "Updating…" elseif running then "Replace countdown" else "Start countdown"
+				start.Interactable = remote ~= nil and not pending
+				start.BackgroundColor3 = if start.Interactable then purple else tile
+				stop.Interactable = remote ~= nil and running and not pending
+				stop.BackgroundColor3 = if stop.Interactable then Color3.fromHex("#743047") else tile
+				stop.TextColor3 = if stop.Interactable then white else muted
+			end
+
+			local function invoke(action: string)
+				if not remote or pending then
+					return
+				end
+				local duration = durationSeconds()
+				if action == "Start" then
+					local length = utf8.len(message.Text)
+					if not length or length > announcementConfig.MaxCharacters or #message.Text > announcementConfig.MaxBytes
+						or not message.Text:find("%S") then
+						status.TextColor3 = warning
+						status.Text = "Enter a message of up to " .. announcementConfig.MaxCharacters .. " characters."
+						return
+					end
+					if not duration then
+						status.TextColor3 = warning
+						status.Text = "Use 0–59 seconds and a total duration of 1 second to 60 minutes."
+						return
+					end
+				end
+				pending = true
+				status.Text = ""
+				paint()
+				local ok, saved, result = pcall(remote.InvokeServer, remote, action, message.Text, duration, getMessageColor(), getTimerColor())
+				pending = false
+				status.TextColor3 = if ok and saved then success else warning
+				status.Text = if ok and typeof(result) == "string" then result else "Could not update the countdown. Try again."
+				paint()
+			end
+
+			start.Activated:Connect(function()
+				invoke("Start")
+			end)
+			stop.Activated:Connect(function()
+				invoke("Stop")
+			end)
+			paint()
+			task.spawn(function()
+				local found = remotes:WaitForChild(Countdown.RemoteName, 15)
+				if not found or not found:IsA("RemoteFunction") then
+					status.TextColor3 = warning
+					status.Text = "Countdowns are unavailable."
+					return
+				end
+				remote = found
+				local function refresh()
+					active = Countdown.Read(found)
+					paint()
+				end
+				found:GetAttributeChangedSignal(Countdown.StateAttribute):Connect(refresh)
+				refresh()
+				while form.Parent do
+					task.wait(0.25)
+					if active and countdownPage.Visible then
+						paint()
+					end
+				end
+			end)
+		end
+
+		local tabPages = { Fishing = fishing, Plot = plot, Announcement = announcement, Effects = effectsPage, Countdown = countdownPage }
 		local function showTab(selected: string)
 			for _, name in tabs do
 				navButtons[name].BackgroundColor3 = if name == selected then purple else tile
@@ -1169,7 +1651,9 @@ function Local.Start()
 			local compact = available.X < 820 or available.Y < 572
 			local margin = math.min(if compact then 8 else 24, math.min(available.X, available.Y) * 0.1)
 			local scale = math.min(1, (available.X - 2 * margin) / designSize.X, (available.Y - 2 * margin) / designSize.Y)
-			local size = designSize * scale
+			local size = if compact and (announcement.Visible or countdownPage.Visible)
+				then Vector2.new(math.min(designSize.X, available.X - 2 * margin), math.min(designSize.Y, available.Y - 2 * margin))
+				else designSize * scale
 			local width = size.X
 			picker.Size = UDim2.fromOffset(width, size.Y)
 
@@ -1207,6 +1691,8 @@ function Local.Start()
 			plot.CanvasSize = UDim2.fromOffset(0, zoneBottom + 10)
 		end
 		viewport:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitPanel)
+		announcement:GetPropertyChangedSignal("Visible"):Connect(fitPanel)
+		countdownPage:GetPropertyChangedSignal("Visible"):Connect(fitPanel)
 		fitPanel()
 
 		local applyingAdmin = false
@@ -1415,12 +1901,11 @@ function Local.Start()
 	end
 
 	------------------------------------------------------------------------
-	-- Luck multiplier: climbs from 1x at the dock to 50x at the end of the river
-	-- as the bobber flies out. Shown above the stage banner for the same span.
+	-- Luck starts at 1x and climbs with the bobber's horizontal distance from the dock.
+	-- Shown above the stage banner while the bobber is in flight.
 	------------------------------------------------------------------------
 	local LUCK_MIN = 1
-	local LUCK_MAX = 50
-	local LUCK_FULL_DISTANCE = 2700 -- studs from the cast origin for LUCK_MAX
+	local LUCK_PER_STUD = 49 / 2700 -- the multiplier reaches 50x at 2,700 studs
 	local LUCK_WHITE = Color3.new(1, 1, 1)
 	local LUCK_PULSE_UP = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	local LUCK_PULSE_DOWN = TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -1451,12 +1936,13 @@ function Local.Start()
 	local LUCK_TICK_INTERVAL = 0.07 -- seconds between ticks while counting
 	local LUCK_PITCH_MIN = 0.9
 	local LUCK_PITCH_MAX = 1.5
+	local LUCK_AT_MAX_PITCH = 50
 
 	local luckTickSound: Sound? = nil
 	local lastLuckTick = 0
 
 	local function luckPitch(luck: number): number
-		local t = math.clamp((luck - LUCK_MIN) / (LUCK_MAX - LUCK_MIN), 0, 1)
+		local t = math.clamp((luck - LUCK_MIN) / (LUCK_AT_MAX_PITCH - LUCK_MIN), 0, 1)
 		return LUCK_PITCH_MIN + (LUCK_PITCH_MAX - LUCK_PITCH_MIN) * t
 	end
 
@@ -1552,8 +2038,7 @@ function Local.Start()
 			return LUCK_MIN
 		end
 		local flat = Vector3.new(position.X - luckOrigin.X, 0, position.Z - luckOrigin.Z).Magnitude
-		local t = math.clamp(flat / LUCK_FULL_DISTANCE, 0, 1)
-		return LUCK_MIN + (LUCK_MAX - LUCK_MIN) * t
+		return LUCK_MIN + flat * LUCK_PER_STUD
 	end
 
 	local function pulseLuck(color: Color3)
@@ -1761,7 +2246,7 @@ function Local.Start()
 	local hideReveal: (instant: boolean?) -> ()
 	local beginReveal: (creatureName: string, landAt: number, isNew: boolean) -> ()
 	local updateReveal: () -> ()
-	local landReveal: () -> ()
+	local landReveal: (showThumbnail: boolean?) -> ()
 	local punchCamera: (shake: number, fovKick: number, duration: number) -> ()
 	local revealSkip = false -- set by a tap once the catch is revealed
 	local function endCinematic(id: number, immediate: boolean?)
@@ -1818,6 +2303,7 @@ function Local.Start()
 			casting = false
 			-- Other players show again (Controllers/CastHiding; "Done" clears the server's flag).
 			player:SetAttribute("CastingHere", nil)
+			player:SetAttribute("FishingNoticePhase", nil)
 			castRemote:FireServer("Done")
 			BackpackGate.Show("fishing")
 		end
@@ -2844,6 +3330,10 @@ function Local.Start()
 
 	-- `instant` clears everything at once (the reveal is over); otherwise it fades out.
 	function hideReveal(instant: boolean?)
+		local fallback = revealHolder:FindFirstChild("CatchThumbnail")
+		if fallback then
+			fallback:Destroy()
+		end
 		if not revealShown then
 			return
 		end
@@ -2967,9 +3457,12 @@ function Local.Start()
 	end
 
 	-- The catch is shown: land on the real odds and name, with the full hit. Once per cast.
-	function landReveal()
+	function landReveal(showThumbnail: boolean?)
 		if not revealShown or revealLanded then
 			return
+		end
+		if showThumbnail then
+			FishingCreatures.ShowCatchThumbnail(revealHolder, revealKey)
 		end
 		revealLanded = true
 		sus.release()
@@ -3024,6 +3517,7 @@ function Local.Start()
 		showContinue()
 		setRevealPill(revealTarget, true)
 		playRevealSound(revealTarget)
+		castRemote:FireServer("CatchRevealed", castId)
 	end
 
 	end
@@ -3051,6 +3545,7 @@ function Local.Start()
 
 		-- Cut 1: under the water, through the creature's eyes as it swims up to the bobber.
 		-- The letterbox only frames the opening cast, so it stays off for the swim and the haul-out.
+		player:SetAttribute("FishingNoticePhase", "Reveal")
 		stageFollow = false
 		hideStage()
 		fadeTo(DIP_DARKNESS, DIP_IN_TIME)
@@ -3131,16 +3626,27 @@ function Local.Start()
 				punchCamera(shake, fovKick, duration)
 			end
 		end
+		FishingCreatures.WaitForTemplate(creature, 0.6, current)
+		if not current() then
+			return
+		end
 		thisCaster:catch(creature)
+		if not thisCaster.creature then
+			landReveal(true)
+		end
 		local landAt = if liftEnd then liftEnd else haul.breachAt
 		task.delay(landAt + REVEAL_LAND_FALLBACK, function()
 			if current() then
 				landReveal() -- no-op if the lift or the breach already landed it
 			end
 		end)
-		cinematic:CatchShot(function()
-			return thisCaster:getCatchPoints()
-		end)
+		if thisCaster.creature then
+			cinematic:CatchShot(function()
+				return thisCaster:getCatchPoints()
+			end)
+		else
+			cinematic:Hold(target)
+		end
 		fadeTo(1, DIP_OUT_TIME)
 		-- Hold on the catch, unless a tap ends it once it's revealed.
 		local holdUntil = os.clock() + math.max(CATCH_SHOT_TIME, haul.shotTime)
@@ -3191,6 +3697,12 @@ function Local.Start()
 		thisCaster.pendingTraits = result
 		local clickTime = os.clock()
 		thisCaster:cast(target, {
+			castStyle = result.castStyle,
+			onSecretReveal = function()
+				if id == castId and result.secretLuck then
+					RainbowWorms.ShowCastLuck(gui, topBar, result.secretLuck, true, true)
+				end
+			end,
 			onPhase = function(phase)
 				if id ~= castId or not cinematic then
 					return
@@ -3199,6 +3711,7 @@ function Local.Start()
 					-- Rod's cast: bars slide away (top up, bottom down) as the camera follows
 					-- the bobber out over the water. The stage bar comes up with it.
 					stageFollow = true
+					player:SetAttribute("FishingNoticePhase", "Cast")
 					setBars(false)
 					cinematic:Chase(function()
 						return thisCaster:getBobberPosition() or target
@@ -3230,7 +3743,7 @@ function Local.Start()
 		end
 		cinematic = FishingCamera.New(frame, character)
 		cinematic:Start()
-		cinematic:PlayPath(clickTime)
+		cinematic:PlayPath(clickTime, thisCaster.pathScale, thisCaster.cameraPath)
 		fadeTo(1, DIP_OUT_TIME)
 	end
 
@@ -3259,7 +3772,11 @@ function Local.Start()
 		end,
 		lockMovement = lockMovement,
 		onTap = function(meterId: number?)
-			castRemote:FireServer("Tap", meterId)
+			if meterId then
+				castRemote:FireServer("Tap", { id = meterId, castStyle = player:GetAttribute("CastStyleTemp") })
+			else
+				castRemote:FireServer("Tap")
+			end
 		end,
 		onReveal = function()
 			setBars(true)
@@ -3270,6 +3787,10 @@ function Local.Start()
 		onPlanted = function(planted: boolean)
 			-- The meter is up: other players are hidden from here (Controllers/CastHiding).
 			player:SetAttribute("PlantedHere", if planted then true else nil)
+			-- Rod in hand and a gentle idle while the meter is up; the cast carries on from it.
+			if caster then
+				caster:plant(planted)
+			end
 		end,
 	})
 
@@ -3402,6 +3923,7 @@ function Local.Start()
 		end
 		casting = false
 		player:SetAttribute("CastingHere", nil)
+		player:SetAttribute("FishingNoticePhase", nil)
 		stageFollow = false
 		hideStage()
 		hideReveal()
@@ -3417,6 +3939,20 @@ function Local.Start()
 		onCharacterAdded(player.Character)
 	end
 
+	do
+		local returnToPlot = castRemote.Parent:WaitForChild("ReturnToPlot") :: RemoteEvent
+		returnToPlot.OnClientEvent:Connect(function(id: number, arrival: CFrame)
+			local camera = workspace.CurrentCamera
+			if id ~= castId or not camera or camera.CameraType ~= Enum.CameraType.Custom then
+				return
+			end
+			local focus = arrival.Position + Vector3.new(0, 2, 0)
+			local eye = arrival:PointToWorldSpace(Vector3.new(0, 5, 12))
+			camera.Focus = CFrame.new(focus)
+			camera.CFrame = CFrame.lookAt(eye, focus)
+		end)
+	end
+
 	-- CastAccepted starts the animation. CatchReady carries the result only after it is awarded.
 	castRemote.OnClientEvent:Connect(function(action: string, castingPlayer: Player, data: any)
 		if castingPlayer ~= player then
@@ -3426,8 +3962,12 @@ function Local.Start()
 			powerMeter:openMeter(data.id, data.startsAt, data.character, data.zone)
 			return
 		elseif action == "MeterTapResult" and typeof(data) == "table" then
-			if powerMeter:resolveTap(data.id, data.power) and data.globalLuck then
-				RainbowWorms.ShowCastLuck(gui, data.globalLuck)
+			if powerMeter:resolveTap(data.id, data.power) then
+				if data.claimedLuck then
+					RainbowWorms.ShowCastLuck(gui, topBar, data.claimedLuck, true)
+				elseif data.globalLuck then
+					RainbowWorms.ShowCastLuck(gui, topBar, data.globalLuck)
+				end
 			end
 			return
 		elseif action == "CatchReady" and typeof(data) == "table" then

@@ -13,13 +13,17 @@ local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local RateLimit = require(script.Parent.Parent.Utils.RateLimit)
 local allowRequest = RateLimit.new(8, 1)
 local Admin = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Admin"))
+local Titles = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Titles"))
+local Overhead = require(script.Parent:WaitForChild("Overhead"))
 
--- key -> "volume" (number 0..1) | "toggle" (boolean)
+-- key -> accepted value type
 local KEYS = {
 	musicVolume = "volume",
 	sfxVolume = "volume",
 	showOtherPets = "toggle",
 	showOwnPets = "toggle",
+	preventPlayerHooks = "toggle",
+	selectedTitle = "title",
 }
 
 local OWNER_KEYS = {
@@ -66,6 +70,11 @@ function Local.OnSetSetting(player: Player, key: any, value: any)
 			return
 		end
 		value = math.clamp(math.floor(value * 100 + 0.5) / 100, 0, 1)
+	elseif kind == "title" then
+		if typeof(value) ~= "string" or #value > 32 or not Overhead.CanSelectTitle(player, value) then
+			return
+		end
+		value = Titles.SelectionKey(value)
 	elseif typeof(value) ~= "boolean" then
 		return
 	end
@@ -75,6 +84,9 @@ function Local.OnSetSetting(player: Player, key: any, value: any)
 	end
 	if data[key]() ~= value then
 		data[key](value)
+		if key == "preventPlayerHooks" then
+			player:SetAttribute("PreventPlayerHooks", value)
+		end
 	end
 end
 

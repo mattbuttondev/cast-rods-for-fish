@@ -23,6 +23,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local Config = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Leaderboards"))
+local GamepassesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Gamepasses"))
 local FishingCreatures = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("FishingCreatures"))
 
 local Local = {}
@@ -53,8 +54,8 @@ end
 
 -- Writes one player's stats (`read(statKey)` returns the saved value). Yields.
 function Local.WriteStats(userId: number, read: (string) -> any)
-	if userId <= 0 then
-		return -- Studio's local test players
+	if userId <= 0 or table.find(Config.HiddenUserIds, userId) then
+		return
 	end
 	local written = Local.Written[userId]
 	if not written then
@@ -71,7 +72,18 @@ function Local.WriteStats(userId: number, read: (string) -> any)
 			continue
 		end
 		local ok, err = pcall(function()
-			store:SetAsync(tostring(userId), encoded)
+			local key = tostring(userId)
+			if board.Stat == "totalPlaytime" or board.Stat == "robuxSpent" then
+				-- A final save and a refresh can overlap during a server transfer.
+				store:UpdateAsync(key, function(previous)
+					if previous == nil or encoded > previous then
+						return encoded
+					end
+					return nil
+				end)
+			else
+				store:SetAsync(key, encoded)
+			end
 		end)
 		if ok then
 			written[board.Id] = encoded
@@ -81,12 +93,31 @@ function Local.WriteStats(userId: number, read: (string) -> any)
 	end
 end
 
+-- Gamepasses sets ownership on the server. Add the listed value once per owned pass,
+-- separately from the actual developer-product spend saved in the player's profile.
+function Local.SpendingScore(player: Player, productSpend: number): number
+	local total = productSpend
+	for key, pass in GamepassesConfig.Passes do
+		if pass.LeaderboardRobux and player:GetAttribute(GamepassesConfig.Attribute(key)) == true then
+			total += pass.LeaderboardRobux
+		end
+	end
+	return total
+end
+
 function Local.WritePlayer(player: Player)
 	local data = Data.server[player]
 	if not data then
 		return
 	end
+	local totalPlaytime = data.totalPlaytime() + Data.GetSessionPlaytime(player)
+	local totalSpending = Local.SpendingScore(player, data.robuxSpent())
 	Local.WriteStats(player.UserId, function(key)
+		if key == "totalPlaytime" then
+			return totalPlaytime
+		elseif key == "robuxSpent" then
+			return totalSpending
+		end
 		return data[key]()
 	end)
 end
@@ -118,7 +149,8 @@ function Local.ReadTop(board)
 		return nil
 	end
 	local ok, page = pcall(function()
-		return store:GetSortedAsync(false, Config.Rows):GetCurrentPage()
+		local pageSize = math.min(100, Config.Rows + #Config.HiddenUserIds)
+		return store:GetSortedAsync(false, pageSize):GetCurrentPage()
 	end)
 	if not ok then
 		warn(`[Leaderboards] {board.Id} read failed: {page}`)
@@ -128,14 +160,103 @@ function Local.ReadTop(board)
 	for _, item in page do
 		local userId = tonumber(item.key)
 		local value = Config.Decode(board, item.value)
-		if userId and value > 0 then
+		if userId and value > 0 and not table.find(Config.HiddenUserIds, userId) then
 			table.insert(entries, { userId = userId, name = Local.NameOf(userId), value = value })
+			if #entries == Config.Rows then
+				break
+			end
 		end
 	end
 	return entries
 end
 
+local function setGradient(parent: Instance?, top: Color3, bottom: Color3)
+	if not parent then
+		return
+	end
+	local gradient = parent:FindFirstChildWhichIsA("UIGradient")
+	if gradient then
+		gradient.Color = ColorSequence.new(top, bottom)
+	end
+end
+
+local function stylePlaytimeBoard(part: BasePart, root: Instance?, header: Instance?)
+	local rgb = Color3.fromRGB
+	part.Color = rgb(105, 73, 187)
+	setGradient(root, rgb(238, 233, 255), rgb(196, 183, 238))
+	setGradient(header, rgb(114, 81, 199), rgb(59, 39, 132))
+	if not header then
+		return
+	end
+	local stripes = header:FindFirstChild("Stripes")
+	if stripes and stripes:IsA("GuiObject") then
+		stripes.Visible = false
+	end
+	setGradient(header:FindFirstChild("BottomPatch"), rgb(114, 81, 199), rgb(59, 39, 132))
+	setGradient(header:FindFirstChild("Title"), rgb(255, 255, 255), rgb(224, 210, 255))
+	local icon = header:FindFirstChild("Icon")
+	if icon and icon:IsA("ImageLabel") then
+		icon.Image = "rbxassetid://103340340369608"
+	end
+	local templates = root and root:FindFirstChild("Templates")
+	setGradient(templates and templates:FindFirstChild("Other"), rgb(83, 69, 125), rgb(47, 38, 80))
+end
+
+-- Older versions of the place used this board for donations. The Support frame still reads
+-- the original donation rankings.
+function Local.UseSpendingBoard()
+	local folder = workspace:FindFirstChild("Leaderboards")
+	if not folder or folder:FindFirstChild("TopSpenders") then
+		return
+	end
+	local part = folder:FindFirstChild("TopDonators")
+	if not part then
+		return
+	end
+	local root = part:FindFirstChild("Board", true)
+	local header = root and root:FindFirstChild("Header")
+	local title = header and header:FindFirstChild("Title")
+	local subtitle = header and header:FindFirstChild("Subtitle")
+	if title and title:IsA("TextLabel") then
+		title.Text = "TOP SPENDERS"
+	end
+	if subtitle and subtitle:IsA("TextLabel") then
+		subtitle.Text = "Robux spent"
+	end
+	part.Name = "TopSpenders"
+end
+
+-- The lobby art lives in the Studio place. Reuse its board layout if playtime has no placed board.
+function Local.CreatePlaytimeBoard()
+	local folder = workspace:FindFirstChild("Leaderboards")
+	if not folder or folder:FindFirstChild("Playtime") then
+		return
+	end
+	local template = folder:FindFirstChild("TopSpenders")
+	if not template or not template:IsA("BasePart") then
+		return
+	end
+	local part = template:Clone()
+	local root = part:FindFirstChild("Board", true)
+	local header = root and root:FindFirstChild("Header")
+	local title = header and header:FindFirstChild("Title")
+	local subtitle = header and header:FindFirstChild("Subtitle")
+	if title and title:IsA("TextLabel") then
+		title.Text = "MOST PLAYTIME"
+	end
+	if subtitle and subtitle:IsA("TextLabel") then
+		subtitle.Text = "Total time played"
+	end
+	stylePlaytimeBoard(part, root, header)
+	part.Name = "Playtime"
+	part.CFrame = template.CFrame * CFrame.new(-(template.Size.X + 2.2), 0, 0)
+	part.Parent = folder
+end
+
 function Local.Paint(board, entries)
+	if board.SupportOnly then
+		return
+	end
 	local folder = workspace:FindFirstChild("Leaderboards")
 	local part = folder and folder:FindFirstChild(board.Id)
 	local root = part and part:FindFirstChild("Board", true)
@@ -214,16 +335,38 @@ function Local.PaintFooters()
 	end
 end
 
+function Local.PublishBoard(board)
+	local entries = Local.ReadTop(board)
+	if entries then
+		Local.Paint(board, entries)
+		ReplicatedStorage:SetAttribute(Config.Attribute(board.Id), HttpService:JSONEncode(entries))
+	end
+end
+
+-- Saved rankings are available before player profiles finish loading. Read each board
+-- independently so a slow store or name lookup doesn't hold up the other boards.
+function Local.LoadInitialRankings()
+	local pending = #Config.Boards
+	for _, board in Config.Boards do
+		task.spawn(function()
+			local ok, err = pcall(Local.PublishBoard, board)
+			pending -= 1
+			if not ok then
+				warn(`[Leaderboards] {board.Id} initial refresh failed: {err}`)
+			end
+		end)
+	end
+	while pending > 0 do
+		task.wait()
+	end
+end
+
 function Shared.Refresh()
 	for _, player in Players:GetPlayers() do
 		Local.WritePlayer(player)
 	end
 	for _, board in Config.Boards do
-		local entries = Local.ReadTop(board)
-		if entries then
-			Local.Paint(board, entries)
-			ReplicatedStorage:SetAttribute(Config.Attribute(board.Id), HttpService:JSONEncode(entries))
-		end
+		Local.PublishBoard(board)
 	end
 end
 
@@ -264,8 +407,12 @@ function Shared.OnStart()
 	-- Last write on the way out, from the data being saved.
 	Data.server.Service:addPlayerRemovingCallback(function(player: Player, data)
 		local userId = player.UserId
+		local totalSpending = Local.SpendingScore(player, data.robuxSpent)
 		task.spawn(function()
 			Local.WriteStats(userId, function(key)
+				if key == "robuxSpent" then
+					return totalSpending
+				end
 				return data[key]
 			end)
 			Local.Written[userId] = nil
@@ -273,6 +420,8 @@ function Shared.OnStart()
 	end)
 
 	-- Placeholder rows until the first read comes back.
+	Local.UseSpendingBoard()
+	Local.CreatePlaytimeBoard()
 	for _, board in Config.Boards do
 		Local.Paint(board, {})
 	end
@@ -283,17 +432,17 @@ function Shared.OnStart()
 	end
 
 	task.spawn(function()
-		task.wait(5) -- let the first players' data load so they're on the first refresh
+		Local.LoadInitialRankings()
 		while true do
-			local ok, err = pcall(Shared.Refresh)
-			if not ok then
-				warn(`[Leaderboards] refresh failed: {err}`)
-			end
 			-- Checked each second, so a changed interval takes effect without waiting out the old one.
 			local lastRefresh = os.clock()
 			repeat
 				task.wait(1)
 			until os.clock() - lastRefresh >= Local.Interval()
+			local ok, err = pcall(Shared.Refresh)
+			if not ok then
+				warn(`[Leaderboards] refresh failed: {err}`)
+			end
 		end
 	end)
 end

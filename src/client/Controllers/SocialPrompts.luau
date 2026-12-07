@@ -3,7 +3,8 @@
 	Timed Roblox prompts (Configs/SocialPrompts):
 
 		Favourite   AvatarEditorService:PromptSetFavorite for this place, first after
-		            FavoriteFirstDelay then every FavoriteInterval, until it is favourited
+		            FavoriteFirstDelay, again at FavoriteSecondDelay when there are no delays,
+		            then every FavoriteInterval until it is favourited
 		Join group  GroupService:PromptJoinAsync once after GroupDelay, unless already a member
 	Event       SocialService:PromptRsvpToEventAsync(EventId) each time the player steps into the
 	            lobby event billboard's floor zone; players already going get a Notify.Error
@@ -107,12 +108,14 @@ function Local.RunFavorite()
 		return
 	end
 	Local.WaitTurn(Config.FavoriteFirstDelay)
+	local nextInterval = Config.FavoriteSecondDelay - Config.FavoriteFirstDelay
 	while not Local.Favorited do
 		Local.PromptFavorite()
 		if Local.Favorited then
 			break
 		end
-		Local.WaitTurn(Config.FavoriteInterval)
+		Local.WaitTurn(nextInterval)
+		nextInterval = Config.FavoriteInterval
 	end
 end
 
@@ -194,10 +197,14 @@ function Local.InEventZone(): boolean
 		and offset.Y < 9
 end
 
--- Roblox's RSVP ("Notify me") prompt for Config.EventId. Skipped for players already going.
+-- Shows a notice when no event is linked, otherwise opens Roblox's RSVP prompt.
 function Local.PromptEvent()
 	local eventId = Config.EventId
-	if eventId == "" or Local.Prompting then
+	if eventId == "" then
+		Notify.Error("No events, stay tuned for updates!")
+		return
+	end
+	if Local.Prompting then
 		return
 	end
 	if TutorialGate.InTutorial() or CastGate.IsCasting() then
@@ -227,7 +234,7 @@ function Local.PromptEvent()
 	Local.Prompting = false
 end
 
--- Prompts once each time the player steps into the zone.
+-- Handles the event once each time the player steps into the zone.
 function Local.RunEventZone()
 	local wasInside = false
 	while true do

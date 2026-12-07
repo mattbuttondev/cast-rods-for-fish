@@ -4,7 +4,7 @@
 	GUI is reorganised again, update the names here.
 
 		MainFrame                full-screen holder of the menus: IndexFrame, SellFrame,
-		                         FoodShopFrame, PowerFrame, SettingsFrame, ShopFrame, SupportFrame
+		                         FishingShopFrame, PowerFrame, SettingsFrame, ShopFrame, SupportFrame
 		PlotFrame                the plot menu (top level)
 		LeftFrame / RightFrame   side buttons: IndexButton, ShopButton / PlotButton
 		BottomLeftFrame.Stats    cash / strength / rainbow worms rows
@@ -52,7 +52,7 @@ end
 
 function Shared.IsBoothMenuOpen(gui: Instance): boolean
 	local sell = Shared.Menu(gui, "SellFrame")
-	local bait = Shared.Menu(gui, "FoodShopFrame")
+	local bait = Shared.Menu(gui, "FishingShopFrame")
 	return (sell ~= nil and sell.Visible) or (bait ~= nil and bait.Visible)
 end
 

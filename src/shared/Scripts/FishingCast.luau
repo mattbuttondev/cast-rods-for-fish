@@ -24,6 +24,7 @@
 		onPhase = function(phase) end, -- "ready" "windup" "hold" "whip" "release" "landed"
 		onDone = function(landed) end,
 		music = false, -- optional: skip the "Running Faster C" bed (training pads)
+		defaultStyle = true, -- optional: always the normal cast, not the rod's own (training pads)
 	})
 	caster:bite()
 	caster:catch(creatureName)
@@ -43,13 +44,14 @@ local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Models = ReplicatedStorage:WaitForChild("Assets"):WaitForChild("Models")
 local Scripts = ReplicatedStorage:WaitForChild("Scripts")
-local ROD_TEMPLATE = Models:WaitForChild("FishingRod")
+local RodsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Rods"))
 local BOBBER_TEMPLATE = Models:WaitForChild("Bobber")
 local SOUNDS = SoundService -- Reel, Cast, Flight (loop), Skip, Land
 local FishingCreatures = require(Scripts:WaitForChild("FishingCreatures"))
 local FishingHaulStyles = require(Scripts:WaitForChild("FishingHaulStyles"))
 local FishingHaulMachines = require(Scripts:WaitForChild("FishingHaulMachines"))
 local BaitModels = require(Scripts:WaitForChild("BaitModels"))
+local CastStyles = require(Scripts:WaitForChild("FishingCastStyles"))
 
 local V = Vector3.new
 
@@ -148,6 +150,17 @@ local POSES = {
 		RightHip = { -15, 0, 0 },
 		RightKnee = { -20, 0, 0 },
 		RightAnkle = { 35, 0, 0 },
+	},
+	-- On the cast stand with the power meter up: relaxed, rod held up in front, free hand loose.
+	-- Legs follow the player's own idle. Shared:plant sways it (PLANT_SWAY).
+	planted = {
+		Waist = { -3, -28, 0 },
+		Neck = { 0, 22, 0 },
+		RightShoulder = { 35, 0, 0 },
+		RightElbow = { 55, 0, 0 },
+		RightWrist = { 0, -20, 0 },
+		LeftShoulder = { 18, 0, 0 },
+		LeftElbow = { 25, 0, 0 },
 	},
 	-- Waiting for a bite: rod held out, everything else back to normal.
 	fishing = {
@@ -402,48 +415,65 @@ local POSES = {
 	none = {},
 }
 
--- The cast, in seconds from the click. The body passes smoothly through each pose;
+-- The cast, in seconds from the click (the Basic rod's; other rods have their own in
+-- Scripts/FishingCastStyles, picked by the character's "Rod" attribute). The body passes smoothly through each pose;
 -- `stop` poses come to a brief rest (the top of the back-cast, and the end).
 local TIMELINE = {
-	{ t = 0.35, pose = "ready" },
-	{ t = 1.05, pose = "windup" },
-	{ t = 1.30, pose = "hold", stop = true },
-	{ t = 1.62, pose = "whip" },
-	{ t = 2.25, pose = "follow" },
-	{ t = 2.95, pose = "fishing", stop = true },
+	{ t = 0.20, pose = "ready" },
+	{ t = 0.60, pose = "windup" },
+	{ t = 0.78, pose = "hold", stop = true }, -- a short load at the top, not a long freeze
+	{ t = 0.98, pose = "whip" },
+	{ t = 1.40, pose = "follow" },
+	{ t = 2.05, pose = "fishing", stop = true },
 }
 local PHASES = {
 	{ t = 0.00, name = "ready" },
-	{ t = 0.35, name = "windup" },
-	{ t = 1.05, name = "hold" },
-	{ t = 1.30, name = "whip" },
+	{ t = 0.20, name = "windup" },
+	{ t = 0.60, name = "hold" },
+	{ t = 0.78, name = "whip" },
 }
-local ROD_SPAWN_TIME = 0.2 -- rod appears once the arm has lifted it clear of the ground
-local RELEASE_TIME = 1.47 -- mid-whip, while the rod still points up and forward
--- Flight: one main arc, then (for long casts) skips across the water.
--- The main arc is always the biggest hop: this share of the whole cast, within limits.
-local MAIN_ARC_SHARE = 0.3
-local MAIN_ARC_MIN, MAIN_ARC_MAX = 180, 750
-local MAIN_ARC_HEIGHT = 0.3 -- main arc peaks about this fraction of its length above the line...
-local MAIN_ARC_HEIGHT_MAX = 26 -- ...capped at this many studs
-local SKIP_LENGTH = 250 -- rough length of a skip; sets how many skips a long cast gets
-local SKIP_MAX_COUNT = 7
-local SKIP_SHRINK = 0.8 -- each skip is this much shorter (and lower) than the one before
-local SKIP_HEIGHT = 0.07 -- skip peaks at this fraction of its length...
-local SKIP_HEIGHT_MIN, SKIP_HEIGHT_MAX = 2, 25 -- ...within these limits
-local HOP_TIME_BASE = 0.3 -- each hop takes base + length / speed seconds
-local HOP_SPEED = 170 -- studs per second near the rod
-local SPEEDUP_FROM = 300 -- further out than this, the bobber flies a little faster
-local SPEEDUP_POWER = 0.45 -- gentle climb: a far hop is quicker, not a blur
+-- The Basic cast is quicker than the camera path was written for (FishingCamera CAST_PATH),
+-- so the path plays at this share of its timing to stay in step with the body.
+local PATH_SCALE = 0.62
+local ROD_SPAWN_TIME = 0.12 -- rod appears once the arm has lifted it clear of the ground
+local RELEASE_TIME = 0.89 -- mid-whip, while the rod still points up and forward
+-- Flight: one thrown arc, then skips across the water, like a skimmed stone. Short casts are
+-- quick with small arcs; everything (time, hops, peaks) grows the further the cast goes.
+-- Along the river the bobber holds its speed, then eases off towards where it lands
+-- (FLIGHT_CRUISE / FLIGHT_END_SPEED). Each hop lasts SKIP_KEEP of the one before, and the
+-- whole flight shares one gravity, so the bounces get lower and quicker as it loses power.
+local FLIGHT_TIME_MIN, FLIGHT_TIME_RANGE, FLIGHT_TIME_POWER = 1.0, 5.6, 0.6 -- min + range * (d / FULL)^power s
+local FLIGHT_FULL = 2800 -- studs (end of the last stage): a full cast flies ~6.6 s, lands ~7.5 s after the click (cruising ~520 studs/s)
+local FLIGHT_CRUISE = 0.45 -- share of the flight time spent at full speed...
+local FLIGHT_END_SPEED = 0.35 -- ...then it slows smoothly to this share of that speed as it lands
+local SKIP_FROM = 120 -- casts at least this long skip...
+local SKIP_EVERY = 550 -- ...once, plus once more per this many studs...
+local SKIP_MAX_COUNT = 4 -- ...up to this many
+local SKIP_KEEP = 0.72 -- each hop lasts this share of the one before
+local MAIN_ARC_HEIGHT = 0.065 -- the throw peaks at this fraction of its length...
+local MAIN_ARC_HEIGHT_MIN, MAIN_ARC_HEIGHT_MAX = 8, 90 -- ...within these limits; skips follow from gravity
+local FLIGHT_GRAVITY_MIN = 100 -- never floatier than this (short casts are shortened instead)
 local RECAST_REEL_TIME = 0.45 -- recasting: pull the bobber back to the rod first
-local REEL_SOUND_TIME = 0.2 -- reel winding up as the rod comes out (runs through the wind-up)
-local CAST_SOUND_TIME = 1.32 -- rod whoosh, timed so it peaks as the rod whips through
+local CAST_SOUND_TIME = 0.79 -- rod whoosh, timed so it peaks as the rod whips through
 local FLIGHT_SOUND_FADE = 0.25 -- seconds to fade the flight wind in/out
 local SKIP_SOUND_GAIN = 2.5 -- loud enough to cut through the cast music
 local SKIP_SOUND_FALLOFF = 0.96 -- each skip splash is this much quieter than the last
 
 local REEL_TIME = 0.35
 local LOWER_TIME = 0.35
+-- Planted idle (power meter up): eases into POSES.planted, then each listed channel swings by
+-- `amp` degrees on a sine of `period` seconds (offset by `phase` of a cycle): slow breathing,
+-- a lazy rod sway and the odd glance around.
+local PLANT_BLEND = 0.35
+local PLANT_SWAY = {
+	{ joint = "Waist", channel = "p", amp = 1.5, period = 3.2, phase = 0 },
+	{ joint = "Neck", channel = "p", amp = -1.5, period = 3.2, phase = 0 },
+	{ joint = "Neck", channel = "y", amp = 7, period = 7.5, phase = 0.25 },
+	{ joint = "RightShoulder", channel = "p", amp = 3, period = 3.2, phase = 0.15 },
+	{ joint = "RightShoulder", channel = "r", amp = 2, period = 4.6, phase = 0.5 },
+	{ joint = "RightWrist", channel = "p", amp = 4, period = 2.3, phase = 0.4 },
+	{ joint = "LeftShoulder", channel = "p", amp = 2.5, period = 3.2, phase = 0.1 },
+}
 
 -- Bite: the bobber bobs up a touch, then is tugged under.
 local BITE_TIME = 0.25
@@ -559,66 +589,76 @@ function Local.Bezier(p0: Vector3, p1: Vector3, p2: Vector3, s: number): Vector3
 	return p0 * (u * u) + p1 * (2 * u * s) + p2 * (s * s)
 end
 
--- Faster the further the hop lands from where the cast left the rod.
-function Local.CastSpeed(distanceOut: number): number
-	return HOP_SPEED * math.max(1, distanceOut / SPEEDUP_FROM) ^ SPEEDUP_POWER
+-- Share of the cast's distance covered after `x` (0..1) of its flight time: full speed for
+-- FLIGHT_CRUISE, then a smooth slowdown to FLIGHT_END_SPEED.
+function Local.FlightProgress(x: number): number
+	local b, r = FLIGHT_CRUISE, FLIGHT_END_SPEED
+	local u = math.clamp((x - b) / (1 - b), 0, 1)
+	local covered = math.min(x, b) + (1 - b) * (u - (1 - r) * (u ^ 3 - u ^ 4 / 2))
+	return covered / (b + (1 - b) * (1 - (1 - r) / 2))
 end
 
--- A hop from `a` to `b` peaking `height` studs above the straight line between them.
--- (A quadratic curve peaks halfway to its control point, so the control sits at 2x.)
-function Local.MakeHop(a: Vector3, b: Vector3, height: number, startTime: number, speed: number)
-	local length = (V(b.X, 0, b.Z) - V(a.X, 0, a.Z)).Magnitude
-	return {
-		from = a,
-		to = b,
-		control = a:Lerp(b, 0.5) + V(0, height * 2, 0),
-		start = startTime,
-		duration = HOP_TIME_BASE + length / speed,
-	}
-end
-
--- Plans the bobber's flight from the rod tip to the target: a main arc onto the water,
--- then skips that shrink in length and height until they reach the target.
+-- Plans the bobber's flight from the rod tip to the target: a thrown arc onto the water, then
+-- skips. Returns the hops ({ from, to, height, start, duration }, `to` = where it touches the
+-- water) plus the whole flight's `origin`, `target` and `time`; sample with Local.FlightAt.
 function Local.PlanFlight(from: Vector3, target: Vector3)
 	local flatFrom = V(from.X, target.Y, from.Z)
 	local total = (target - flatFrom).Magnitude
-	local direction = if total > 1e-3 then (target - flatFrom).Unit else V(0, 0, -1)
-	local function distanceOut(point: Vector3): number
-		return (V(point.X, 0, point.Z) - V(flatFrom.X, 0, flatFrom.Z)).Magnitude
+	local flightTime = FLIGHT_TIME_MIN
+		+ FLIGHT_TIME_RANGE * math.clamp(total / FLIGHT_FULL, 0, 1) ^ FLIGHT_TIME_POWER
+
+	-- Hop times: d, d*k, d*k^2 ... adding up to the flight time.
+	local count = if total < SKIP_FROM then 0 else math.min(1 + math.floor(total / SKIP_EVERY), SKIP_MAX_COUNT)
+	local weights, sum = {}, 0
+	for i = 0, count do
+		weights[i + 1] = SKIP_KEEP ^ i
+		sum += weights[i + 1]
+	end
+	local durations = {}
+	for i, w in weights do
+		durations[i] = flightTime * w / sum
 	end
 
-	local mainLength = math.min(total, math.clamp(total * MAIN_ARC_SHARE, MAIN_ARC_MIN, MAIN_ARC_MAX))
-	local mainEnd = flatFrom + direction * mainLength
-	local mainHeight = math.min(mainLength * MAIN_ARC_HEIGHT, MAIN_ARC_HEIGHT_MAX)
-	local hops = { Local.MakeHop(from, mainEnd, mainHeight, 0, Local.CastSpeed(mainLength)) }
-
-	local remaining = total - mainLength
-	if remaining > 1 then
-		local count = math.clamp(math.round(remaining / SKIP_LENGTH), 1, SKIP_MAX_COUNT)
-		-- First skip length so the shrinking series adds up exactly to what's left.
-		local length = remaining * (1 - SKIP_SHRINK) / (1 - SKIP_SHRINK ^ count)
-		local at = mainEnd
-		for i = 1, count do
-			local nextPoint = if i == count then target else at + direction * length
-			local height = math.clamp(length * SKIP_HEIGHT, SKIP_HEIGHT_MIN, SKIP_HEIGHT_MAX)
-			local prev = hops[#hops]
-			table.insert(
-				hops,
-				Local.MakeHop(
-					at,
-					nextPoint,
-					height,
-					prev.start + prev.duration,
-					Local.CastSpeed(distanceOut(nextPoint))
-				)
-			)
-			at = nextPoint
-			length *= SKIP_SHRINK
+	-- Gravity from the throw's height (in proportion to how far it goes); skips share it.
+	local mainLength = total * Local.FlightProgress(durations[1] / flightTime)
+	local mainHeight = math.clamp(mainLength * MAIN_ARC_HEIGHT, MAIN_ARC_HEIGHT_MIN, MAIN_ARC_HEIGHT_MAX)
+	local gravity = 8 * mainHeight / durations[1] ^ 2
+	if gravity < FLIGHT_GRAVITY_MIN then
+		-- A short cast would float: keep its arcs and play it quicker.
+		local shrink = math.sqrt(gravity / FLIGHT_GRAVITY_MIN)
+		for i in durations do
+			durations[i] *= shrink
 		end
-	else
-		hops[1] = Local.MakeHop(from, target, mainHeight, 0, Local.CastSpeed(total))
+		flightTime *= shrink
+		gravity = FLIGHT_GRAVITY_MIN
+	end
+
+	local hops = { origin = from, target = target, time = flightTime }
+	local at, startTime = from, 0
+	for i, duration in durations do
+		local endTime = startTime + duration
+		local nextPoint = if i == #durations
+			then target
+			else from:Lerp(target, Local.FlightProgress(endTime / flightTime)) * V(1, 0, 1) + V(0, target.Y, 0)
+		table.insert(hops, {
+			from = at,
+			to = nextPoint,
+			height = gravity * duration ^ 2 / 8, -- a hop lasting d under gravity g peaks g*d^2/8 up
+			start = startTime,
+			duration = duration,
+		})
+		at, startTime = nextPoint, endTime
 	end
 	return hops
+end
+
+-- Where the bobber is `t` seconds into the flight, during hop `hop`: along the river by the
+-- flight's speed profile, up and down on the hop's arc (a true parabola in time).
+function Local.FlightAt(hops, hop, t: number): Vector3
+	local s = math.clamp((t - hop.start) / hop.duration, 0, 1)
+	local along = hops.origin:Lerp(hops.target, Local.FlightProgress(math.clamp(t / hops.time, 0, 1)))
+	local y = hop.from.Y + (hop.to.Y - hop.from.Y) * s + 4 * hop.height * s * (1 - s)
+	return V(along.X, y, along.Z)
 end
 
 -- Top of the stage's water part for a riverbed hit: a BasePart named "Water" beside the
@@ -986,7 +1026,10 @@ end
 ------------------------------------------------------------------------
 function Shared:_spawnProps()
 	if not self.rod then
-		local rod = ROD_TEMPLATE:Clone()
+		-- The equipped rod (character "Rod" attribute, Services/Rods). Always named "FishingRod":
+		-- Controllers/BackRod hides the back rod while a child of that name is on the character.
+		local rod = RodsConfig.Template(self.character:GetAttribute("Rod")):Clone()
+		rod.Name = "FishingRod"
 		local grip = rod.PrimaryPart
 		local gripAttachment = self.hand:FindFirstChild("RightGripAttachment")
 		local gripPos = if gripAttachment then gripAttachment.Position else V(0, -self.hand.Size.Y / 2, 0)
@@ -1277,6 +1320,8 @@ function Shared:cast(target: Vector3, callbacks)
 	self:_stopBobbing()
 	self:_stopFlightSound()
 	self:_clearCatch()
+	-- Coming off the planted idle: rod and bobber are already in hand, hanging at rest.
+	local fromPlant = self.state == "planted"
 	self.state = "casting"
 	self.settled = nil
 	if self.line then
@@ -1284,20 +1329,51 @@ function Shared:cast(target: Vector3, callbacks)
 	end
 	self:_startPosing()
 
+	-- The equipped rod's own cast (FishingCastStyles.For); the Basic rod uses the defaults here.
+	local style = if callbacks.defaultStyle then nil else CastStyles.For(self.character, callbacks.castStyle)
+	local timeline = if style then style.timeline else TIMELINE
+	local phases = if style then style.phases else PHASES
+	local releaseTime = if style then style.release else RELEASE_TIME
+	local drawTime = style and style.drawTime or ROD_SPAWN_TIME
+	local castSoundTime = if style then style.castSound else CAST_SOUND_TIME
+	local spins = style and style.spins
+	-- Read by the client when it starts the camera path (FishingCamera:PlayPath).
+	self.pathScale = if style then 1 else PATH_SCALE
+	self.cameraPath = style and style.camera
+
 	-- Spline keys: start from whatever pose the body is in now.
 	local keys = { { t = 0, values = self:_currentChannels(), stop = true } }
-	for _, key in TIMELINE do
-		table.insert(keys, { t = key.t, values = Local.ChannelsFromPose(POSES[key.pose]), stop = key.stop })
+	for _, key in timeline do
+		local pose = (style and style.poses[key.pose]) or POSES[key.pose]
+		table.insert(keys, { t = key.t, values = Local.ChannelsFromPose(pose), stop = key.stop })
 	end
 	Local.AddTangents(keys)
 	local endTime = keys[#keys].t
 
+	-- A style's own effects on the cast clock (FishingSecretCast's counter, grade, whirlpool, ...).
+	local fxHandle = nil
+
 	local function sequence()
 		local start = os.clock()
 		local lastClock = start
+		if style and style.fx then
+			local ok, handle = pcall(style.fx, {
+				caster = self,
+				character = self.character,
+				start = start,
+				target = target,
+				waterSpot = self:_catchSpot(),
+				onSecretReveal = callbacks.onSecretReveal,
+			})
+			if ok then
+				fxHandle = handle
+			else
+				warn("FishingCast: cast fx failed:", handle)
+			end
+		end
 		local nextPhase = 1
 		-- Recasting with the bobber still out: reel it back to the rod during the crouch.
-		local reelFrom = if self.bobber then self:getBobberPosition() else nil
+		local reelFrom = if self.bobber and not fromPlant then self:getBobberPosition() else nil
 		local released, landed = false, false
 		local hops, hopIndex
 		local reelSoundPlayed, castSoundPlayed = false, false
@@ -1312,20 +1388,40 @@ function Shared:cast(target: Vector3, callbacks)
 			local dt = math.clamp(now - lastClock, 1 / 240, 1 / 20)
 			lastClock = now
 
+			if fxHandle then
+				local ok, err = pcall(fxHandle.update, t)
+				if not ok then
+					warn("FishingCast: cast fx failed:", err)
+					pcall(fxHandle.destroy)
+					fxHandle = nil
+				end
+			end
+
 			self.pose = Local.SamplePose(keys, t)
-			while nextPhase <= #PHASES and t >= PHASES[nextPhase].t do
-				phase(PHASES[nextPhase].name)
+			if spins then
+				-- Full turns of a joint on top of the spline (a spinning jump, a twirled rod), eased
+				-- in and out; multiples of 360 degrees, so once over there's nothing to unwind.
+				for _, spin in spins do
+					local s = self.pose[spin.joint]
+					if s and t >= spin.from then
+						local a = math.clamp((t - spin.from) / (spin.to - spin.from), 0, 1)
+						s[spin.channel] += spin.degrees * a * a * (3 - 2 * a)
+					end
+				end
+			end
+			while nextPhase <= #phases and t >= phases[nextPhase].t do
+				phase(phases[nextPhase].name)
 				nextPhase += 1
 			end
 
-			if not self.rod and t >= ROD_SPAWN_TIME then
+			if not self.rod and t >= drawTime then
 				self:_spawnProps()
 			end
-			if not reelSoundPlayed and t >= REEL_SOUND_TIME then
+			if not reelSoundPlayed and t >= drawTime then
 				reelSoundPlayed = true
 				Local.PlayOn("Reel", self.hand)
 			end
-			if not castSoundPlayed and t >= CAST_SOUND_TIME then
+			if not castSoundPlayed and t >= castSoundTime then
 				castSoundPlayed = true
 				Local.PlayOn("Cast", self.hand, 1, 0.95 + math.random() * 0.1)
 			end
@@ -1341,7 +1437,7 @@ function Shared:cast(target: Vector3, callbacks)
 					self:_swingBobber(dt)
 				end
 
-				if t >= RELEASE_TIME then
+				if t >= releaseTime then
 					-- Fling: arc out onto the water, then skip the rest of the way.
 					released = true
 					hops, hopIndex = Local.PlanFlight(self.bobPos, target), 1
@@ -1359,7 +1455,7 @@ function Shared:cast(target: Vector3, callbacks)
 					phase("release")
 				end
 			elseif released and not landed then
-				local flightT = t - RELEASE_TIME
+				local flightT = t - releaseTime
 				-- Touch the water (small splash) at the end of each hop but the last.
 				while hopIndex < #hops and flightT >= hops[hopIndex].start + hops[hopIndex].duration do
 					Local.Splash(hops[hopIndex].to, 0.45)
@@ -1373,7 +1469,7 @@ function Shared:cast(target: Vector3, callbacks)
 				end
 				local hop = hops[hopIndex]
 				local s = math.clamp((flightT - hop.start) / hop.duration, 0, 1)
-				self:_placeBobber(Local.Bezier(hop.from, hop.control, hop.to, s))
+				self:_placeBobber(Local.FlightAt(hops, hop, flightT))
 				if hopIndex == #hops and s >= 1 then
 					-- Splash down and wait for a bite.
 					landed = true
@@ -1407,6 +1503,10 @@ function Shared:cast(target: Vector3, callbacks)
 	task.spawn(function()
 		-- If anything goes wrong mid-cast, put everything away so the player isn't left frozen.
 		local ok, err = xpcall(sequence, debug.traceback)
+		if fxHandle then
+			pcall(fxHandle.destroy)
+			fxHandle = nil
+		end
 		stopCastBed()
 		if not ok then
 			warn("FishingCast: cast failed:", err)
@@ -2006,8 +2106,84 @@ function Shared:_haul(token: number, creature, keys, spot: Vector3, style)
 end
 
 -- Reels the bobber back in, puts the rod away and returns to normal. Doesn't yield.
+------------------------------------------------------------------------
+-- Planted idle
+------------------------------------------------------------------------
+
+-- On the cast stand with the power meter up (FishingClient's onPlanted): rod and bobber in
+-- hand and a gentle idle loop (POSES.planted + PLANT_SWAY). cast() carries straight on from
+-- this pose and rod. plant(false) lowers the rod and hands the body back, unless a cast has
+-- taken over already.
+function Shared:plant(planted: boolean)
+	if planted then
+		if self.state ~= "idle" and self.state ~= "unplanting" then
+			return -- a cast is out
+		end
+		self.token += 1
+		local token = self.token
+		if not self:_bindRig() then
+			self.state = "idle"
+			return
+		end
+		self.state = "planted"
+		self:_startPosing()
+		self:_spawnProps()
+
+		task.spawn(function()
+			local from = self:_currentChannels()
+			local base = Local.ChannelsFromPose(POSES.planted)
+			local channel = { p = 1, y = 2, r = 3 }
+			local start = os.clock()
+			local last = start
+			while self.token == token do
+				local now = os.clock()
+				local t = now - start
+				local dt = math.clamp(now - last, 1 / 240, 1 / 20)
+				last = now
+
+				local target = table.clone(base)
+				for _, sway in PLANT_SWAY do
+					local v = table.clone(target[sway.joint])
+					v[channel[sway.channel]] += sway.amp * math.sin((t / sway.period + sway.phase) * 2 * math.pi)
+					target[sway.joint] = v
+				end
+				local a = TweenService:GetValue(
+					math.clamp(t / PLANT_BLEND, 0, 1),
+					Enum.EasingStyle.Quad,
+					Enum.EasingDirection.Out
+				)
+				local pose = {}
+				for _, joint in JOINT_NAMES do
+					local f, g = from[joint], target[joint]
+					local v = {}
+					for c = 1, 7 do
+						v[c] = Local.Lerp(f[c], g[c], a)
+					end
+					pose[joint] = { p = v[1], y = v[2], r = v[3], o = V(v[4], v[5], v[6]), w = v[7] }
+				end
+				self.pose = pose
+				if self.bobber then
+					self:_swingBobber(dt)
+				end
+				RunService.Heartbeat:Wait()
+			end
+		end)
+	elseif self.state == "planted" then
+		self.token += 1
+		local token = self.token
+		self.state = "unplanting"
+		self:_clearProps()
+		task.spawn(function()
+			if self:_tweenTo("none", LOWER_TIME, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut, token) then
+				self:_stopPosing()
+				self.state = "idle"
+			end
+		end)
+	end
+end
+
 function Shared:reel()
-	if self.state == "idle" or self.state == "reeling" then
+	if self.state == "idle" or self.state == "reeling" or self.state == "planted" or self.state == "unplanting" then
 		return
 	end
 	self.token += 1

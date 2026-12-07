@@ -30,6 +30,7 @@ local Plots = require(script.Parent:WaitForChild("Plots"))
 local Leveling = require(script.Parent:WaitForChild("Leveling"))
 local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
 local PacksConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("ShopPacks"))
+local WormsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("RainbowWorms"))
 
 -- The free shop animal. The client shows this same creature.
 local FREE_CREATURE = "RiverCapybara"
@@ -116,7 +117,7 @@ function Local.Number(data, key: string): number
 end
 
 -- Grants one pack. False (data not loaded) has Roblox retry the receipt later.
-function Local.GrantPack(player: Player, pack): boolean
+function Local.GrantPack(player: Player, pack): (boolean, string?)
 	local data = Data.server[player]
 	if not data then
 		return false
@@ -125,6 +126,7 @@ function Local.GrantPack(player: Player, pack): boolean
 		local amount = PacksConfig.CashFor(pack, Plots.IncomeRate(data))
 		data.money(Local.Number(data, "money") + amount)
 		task.defer(Notifications.Send, player, "Success", `+${NumberFormat.Abbreviate(amount)} cash!`, "None")
+		return true, `purchased ${NumberFormat.Commas(amount)} in cash`
 	elseif pack.TrainingMinutes then
 		local before = Leveling.GetPower(player)
 		local amount = PacksConfig.CappedXpFor(
@@ -139,21 +141,23 @@ function Local.GrantPack(player: Player, pack): boolean
 		end
 		local gained = Leveling.GetPower(player) - before
 		task.defer(Notifications.Send, player, "Success", `+{NumberFormat.Commas(gained)} Power!`, "None")
+		return true, `purchased {NumberFormat.Commas(gained)} Power`
 	elseif pack.Worms then
 		data.rainbowWorms(math.max(0, Local.Number(data, "rainbowWorms")) + pack.Worms)
-		task.defer(Notifications.Send, player, "Success", `+{pack.Worms} Rainbow Worms!`, "None")
+		local label = WormsConfig.GiftLabel(pack.Worms)
+		task.defer(Notifications.Send, player, "Success", `+{pack.Worms} {label}!`, "None")
+		return true, `purchased {NumberFormat.Commas(pack.Worms)} {label}`
 	else
 		warn(`[Shop] pack {pack.Card} grants nothing`)
 		return false
 	end
-	return true
 end
 
 function Shared.OnStart()
 	Local.EnsureRemote("ClaimFreeAnimal").OnServerEvent:Connect(Local.OnClaim)
 	for _, pack in PacksConfig.Packs do
 		if pack.ProductId ~= 0 then
-			Purchases.Register(pack.ProductId, function(player: Player): boolean
+			Purchases.Register(pack.ProductId, function(player: Player): (boolean, string?)
 				return Local.GrantPack(player, pack)
 			end)
 		end

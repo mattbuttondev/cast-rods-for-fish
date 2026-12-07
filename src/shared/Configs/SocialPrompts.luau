@@ -7,13 +7,13 @@
 
 local Shared = {}
 
--- Favourite prompt: first after FavoriteFirstDelay, then every FavoriteInterval. Stops once the
--- player has favourited the game.
+-- Favourite prompt: first at 2 minutes, again at 5 minutes, then every 10 minutes
+-- when there are no delays. Stops once the player has favourited the game.
 Shared.FavoriteFirstDelay = 2 * 60
-Shared.FavoriteInterval = 5 * 60
+Shared.FavoriteSecondDelay = 5 * 60
+Shared.FavoriteInterval = 10 * 60
 
--- Join group prompt, once per session. Set to 8 minutes so it falls between the favourite
--- prompts (2, 7, 12 ...) and the offline earnings reminders (5, 10, 15 ...).
+-- Join group prompt, once per session, after 8 minutes.
 -- Skipped if the player is already in the group.
 Shared.GroupDelay = 8 * 60
 
@@ -27,7 +27,7 @@ Shared.GroupId = 0
 -- EventAlreadyFollowingText instead.
 -- The id is the number at the end of the event's page URL on roblox.com
 -- (…/events/<id>). "" = no event, no prompt.
-Shared.EventId = "2462152415120589397"
+Shared.EventId = "" -- Temporarily disabled. Previous event ID: 2462152415120589397.
 Shared.EventAlreadyFollowingText = "You're already following this event!"
 
 return Shared

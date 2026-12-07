@@ -26,6 +26,7 @@ local TweenService = game:GetService("TweenService")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local Config = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("RainbowWorms"))
+local RodsConfig = require(ReplicatedStorage.Configs.Rods)
 local GlobalEffects = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("GlobalEffects"))
 local Notify = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("Notify"))
 local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MainGuiLayout"))
@@ -34,6 +35,9 @@ local UiSounds = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild(
 local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local POP_IN = TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+local SLIDE_IN_TIME = 0.45
+local SLIDE_OUT_TIME = 0.3
+local POPUP_TIME = 1.25
 local RAINBOW_CYCLE = 3 -- seconds for the rainbow on PurchaseButton to scroll one full loop
 local ROBUX =utf8.char(0xE002) -- Roblox's Robux glyph, as authored in RobuxPrice
 
@@ -165,9 +169,13 @@ function Local.AnimateRainbow(button: GuiObject)
 	end)
 end
 
-function Shared.ShowCastLuck(fishingGui: ScreenGui, amount: any)
-	local luck = GlobalEffects.ValidateMultiplier(amount)
-	if not luck then
+local function bonusLabel(luck: number): string
+	return "+" .. GlobalEffects.FormatMultiplier(luck) .. " Luck"
+end
+
+function Shared.ShowCastLuck(fishingGui: ScreenGui, topBar: GuiObject, amount: any, isBonus: boolean?, slideDown: boolean?)
+	local luck = if isBonus then amount else GlobalEffects.ValidateMultiplier(amount)
+	if typeof(luck) ~= "number" or not (luck > 0 and luck < math.huge) then
 		return
 	end
 
@@ -182,21 +190,51 @@ function Shared.ShowCastLuck(fishingGui: ScreenGui, amount: any)
 	local popup = template:Clone()
 	popup.Name = "CastLuckClaimed"
 	popup.AnchorPoint = Vector2.new(1, 0)
-	popup.Position = UDim2.fromScale(0.965, 0.045)
 	popup.Size = UDim2.fromScale(0.22, 0.105)
 	popup.ZIndex = 15
 	popup.Active = false
-	popup.Label.Text = GlobalEffects.FormatMultiplier(luck) .. "x LUCK"
+	popup.Label.Text = if isBonus then bonusLabel(luck) else GlobalEffects.FormatMultiplier(luck) .. "x LUCK"
 	local scale = popup:FindFirstChildOfClass("UIScale") or Instance.new("UIScale")
 	scale.Parent = popup
 	local animate = not GuiService.ReducedMotionEnabled
-	scale.Scale = if animate then 0.75 else 1
+	local slideStarted = if animate and slideDown then os.clock() else nil
+	local barGui = topBar.Parent :: ScreenGui
+	local function positionBelowBar()
+		-- The bar and the HUD use different screen insets. Compare their absolute coordinates.
+		local barBottom = (if animate then topBar.AbsolutePosition.Y else barGui.AbsolutePosition.Y)
+			+ topBar.AbsoluteSize.Y
+		local barOverlap = math.max(0, barBottom - fishingGui.AbsolutePosition.Y)
+		local y = 0.045
+		if slideStarted then
+			local elapsed = os.clock() - slideStarted
+			local hidden
+			if elapsed < POPUP_TIME then
+				local progress = math.clamp(elapsed / SLIDE_IN_TIME, 0, 1)
+				hidden = 1 - TweenService:GetValue(progress, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			else
+				local progress = math.clamp((elapsed - POPUP_TIME) / SLIDE_OUT_TIME, 0, 1)
+				hidden = TweenService:GetValue(progress, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+			end
+			-- When hidden, the bottom of the popup aligns with the bottom of the letterbox bar.
+			y -= hidden * (popup.Size.Y.Scale + y)
+		end
+		popup.Position = UDim2.new(0.965, 0, y, barOverlap)
+	end
+
+	positionBelowBar()
+	scale.Scale = if animate and not slideDown then 0.75 else 1
 	popup.Visible = true
 	popup.Parent = fishingGui
 	if animate then
-		TweenService:Create(scale, POP_IN, { Scale = 1 }):Play()
+		if not slideDown then
+			TweenService:Create(scale, POP_IN, { Scale = 1 }):Play()
+		end
+		local followBar = RunService.RenderStepped:Connect(positionBelowBar)
+		popup.Destroying:Once(function()
+			followBar:Disconnect()
+		end)
 	end
-	task.delay(1.25, function()
+	task.delay(POPUP_TIME + (if slideStarted then SLIDE_OUT_TIME else 0), function()
 		popup:Destroy()
 	end)
 end
@@ -242,7 +280,8 @@ function Shared.OnStart()
 			details.Visible = not active
 		end
 		local globalLuck = GlobalEffects.GetMultiplier("Luck")
-		local wormLuckText = GlobalEffects.FormatMultiplier(Config.LuckWithBoost(globalLuck)) .. "x LUCK"
+		local rodBonus = RodsConfig.ExtraLuckOf(Local.Read("equippedRod"))
+		local wormLuckText = bonusLabel(Config.LuckWithBoost(globalLuck, rodBonus))
 		buttonLabel.Text = wormLuckText
 		claimedLabel.Text = wormLuckText
 		claimed.Visible = active
@@ -261,6 +300,7 @@ function Shared.OnStart()
 	end
 	paint()
 	Data.client.rainbowWorms.Changed(paint)
+	Data.client.equippedRod.Changed(paint)
 	player:GetAttributeChangedSignal(Config.ReadyAttribute):Connect(paint)
 	ReplicatedStorage:GetAttributeChangedSignal(GlobalEffects.Attribute("Luck")):Connect(paint)
 

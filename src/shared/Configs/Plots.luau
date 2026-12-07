@@ -13,20 +13,36 @@ local Shared = {}
 Shared.MaxTier = 6
 Shared.DefaultTier = 1
 
+-- The full fence footprint accepts placement, including the edge of the boundary.
+function Shared.PlacementFrame(plot: Model): (CFrame, Vector3)
+	local fence = plot:FindFirstChild("StudFence")
+	if fence and fence:IsA("Model") then
+		return fence:GetBoundingBox()
+	end
+	return plot:GetPivot(), Vector3.new(24, 8, 24)
+end
+
+function Shared.InPlacementBounds(frame: CFrame, size: Vector3, position: Vector3): boolean
+	local point = frame:PointToObjectSpace(position)
+	-- Allow for rounding when a ray lands exactly on the fence.
+	return math.abs(point.X) <= size.X * 0.5 + 0.01 and math.abs(point.Z) <= size.Z * 0.5 + 0.01
+end
+
 -- After sorting fences small→large, swap these 1-based ranks before naming TierN.
 Shared.FenceRankSwap = { { 2, 3 } }
 
 -- Placed pets are shown this many times their catch size (normal size x size-variant visual
 -- multiplier)...
 Shared.PetScale = 1.3
--- ...then soft-capped at PetDisplayMax:
--- shown = size / (1 + (size / PetDisplayMax) ^ PetDisplaySoftness) ^ (1 / PetDisplaySoftness).
--- Small pets keep about their real size, big ones grow toward PetDisplayMax but never reach it.
--- Plot fences are ~42 studs on their narrow side (every tier), so pets above ~40 studs overhang
--- the fence; PlotPetMotion shrinks a big pet's roaming area (down to standing still) to limit it.
--- Higher softness = closer to true size before the cap bites. Only the plot model is resized;
--- catch size, income and sell values are unchanged.
+-- The display approaches its size tier's soft limit. PlotPetMotion keeps a pet's
+-- centre inside the fence even when its model overhangs it.
 Shared.PetDisplayMax = 90
+Shared.PetDisplayMaxBySize = {
+	Titanic = 94,
+	Monstrous = 98,
+	Cosmic = 102,
+	Infinite = 106,
+}
 Shared.PetDisplaySoftness = 3
 
 -- Outline around pets you own on a plot (client Highlight).

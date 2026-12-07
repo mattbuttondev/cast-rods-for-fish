@@ -280,6 +280,28 @@ local NumberOfInventoryRows: number = IsVR and INVENTORY_ROWS_VR
 local BackpackPanel = nil
 local lastEquippedSlot: any = nil
 
+local warmQueued = false
+local function queueHotbarWarm()
+	if warmQueued then
+		return
+	end
+	warmQueued = true
+	task.delay(0.7, function()
+		warmQueued = false
+		local tools = {}
+		for i = 1, NumberOfHotbarSlots do
+			local slot = Slots[i]
+			local tool = slot and slot.Tool
+			if tool and typeof(tool:GetAttribute("CreatureId")) == "string" then
+				table.insert(tools, tool)
+			end
+		end
+		local remotes = game:GetService("ReplicatedStorage"):WaitForChild("Remotes")
+		local remote = remotes:WaitForChild("WarmHeldCreatures") :: RemoteEvent
+		remote:FireServer(tools)
+	end)
+end
+
 local function EvaluateBackpackPanelVisibility(enabled: boolean): boolean
 	return enabled and inventoryIcon.enabled and BackpackEnabled and VRService.VREnabled
 end
@@ -415,9 +437,28 @@ local function DisableActiveHopper(): () --NOTE: HopperBin
 	ActiveHopper = nil :: any
 end
 
+local function RequestCreatureEquip(tool: Tool?, equipped: boolean): boolean
+	if not tool or typeof(tool:GetAttribute("CreatureId")) ~= "string" then
+		return false
+	end
+	if equipped and Humanoid then
+		local held = Character:FindFirstChildOfClass("Tool")
+		if held and typeof(held:GetAttribute("CreatureId")) ~= "string" then
+			Humanoid:UnequipTools()
+		end
+	end
+	local remotes = game:GetService("ReplicatedStorage"):WaitForChild("Remotes")
+	local request = remotes:WaitForChild("SetHeldCreature") :: RemoteEvent
+	request:FireServer(Character, tool, equipped)
+	return true
+end
+
 local function UnequipAllTools(): () --NOTE: HopperBin
 	if Humanoid then
-		Humanoid:UnequipTools()
+		local held = Character:FindFirstChildOfClass("Tool")
+		if not RequestCreatureEquip(held, false) then
+			Humanoid:UnequipTools()
+		end
 		if ActiveHopper then
 			DisableActiveHopper()
 		end
@@ -425,13 +466,56 @@ local function UnequipAllTools(): () --NOTE: HopperBin
 end
 
 local function EquipNewTool(tool: Tool): () --NOTE: HopperBin
+	if RequestCreatureEquip(tool, true) then
+		if ActiveHopper then
+			DisableActiveHopper()
+		end
+		return
+	end
 	UnequipAllTools()
-	Humanoid:EquipTool(tool) --NOTE: This would also unequip current Tool
-	--tool.Parent = Character --TODO: Switch back to above line after EquipTool is fixed!
+	Humanoid:EquipTool(tool)
 end
 
 local function IsEquipped(tool: Tool): boolean
 	return tool and tool.Parent == Character --NOTE: HopperBin
+end
+
+-- Cast Rods For Fish: tools with a HotbarPin attribute (the fishing rod, Services/BackRod) always
+-- sit in hotbar slot 1: they can't be dragged away and nothing can be dropped onto them.
+local function IsPinned(tool: any): boolean
+	return tool ~= nil and tool:IsA("Tool") and tool:GetAttribute("HotbarPin") ~= nil
+end
+
+-- Hotbar icon for a rod tool (RodId attribute, Services/BackRod): the rod's model laid diagonally
+-- (butt bottom-left, tip top-right). Same lookup as Configs.Rods.Template (the package runs
+-- sandboxed, so it can't require that): Assets.Models.Rods.<Id>, starter / unknown = Models.FishingRod.
+local function MountRodIcon(view: ViewportFrame, rodId: string): ()
+	local models = game:GetService("ReplicatedStorage"):FindFirstChild("Assets")
+	models = models and models:FindFirstChild("Models")
+	if not models then
+		return
+	end
+	local folder = models:FindFirstChild("Rods")
+	local template = (rodId ~= "Basic" and folder and folder:FindFirstChild(rodId)) or models:FindFirstChild("FishingRod")
+	if not (template and template:IsA("Model") and template.PrimaryPart) then
+		return
+	end
+	local model = template:Clone()
+	-- Rod runs along the grip's -Z; point that up-right on screen with the reel (-Y) down-right,
+	-- turned a little toward the camera so the reel reads as 3D.
+	local along = Vector3.new(1, 1, 0).Unit
+	local up = (CFrame.fromAxisAngle(along, math.rad(-30)) * Vector3.new(-1, 1, 0)).Unit
+	model:PivotTo(CFrame.lookAt(Vector3.zero, along, up))
+	model.Parent = view
+
+	local box, size = model:GetBoundingBox()
+	local fov = 30
+	local reach = math.max(size.X, size.Y) * 0.5 * 1.08
+	local camera = Instance.new("Camera")
+	camera.FieldOfView = fov
+	camera.CFrame = CFrame.new(box.Position + Vector3.new(0, 0, reach / math.tan(math.rad(fov / 2)) + size.Z), box.Position)
+	camera.Parent = view
+	view.CurrentCamera = camera
 end
 
 -- BEGIN NumberFormat (embedded copy of ReplicatedStorage.Scripts.NumberFormat.Abbreviate; package is sandboxed)
@@ -501,9 +585,9 @@ local function MakeSlot(parent: Instance, initIndex: number?): GuiObject
 		table.clear(ToolConnections)
 	end
 
-	local function clearCreatureIcon(keepPreview: boolean?): ViewportFrame?
+	local function clearCreatureIcon(keepPreview: boolean?): GuiObject?
 		local view = SlotFrame:FindFirstChild("CreatureIcon")
-		if not (view and view:IsA("ViewportFrame")) then
+		if not (view and view:IsA("GuiObject")) then
 			return nil
 		end
 		if keepPreview then
@@ -531,7 +615,7 @@ local function MakeSlot(parent: Instance, initIndex: number?): GuiObject
 	end
 
 	-- Fill the slot with a tool
-	function slot:Fill(tool: Tool, transferredPreview: ViewportFrame?): ...any
+	function slot:Fill(tool: Tool, transferredPreview: GuiObject?): ...any
 		-- Clear slot if it has no tool else assign the tool
 		if not tool then
 			return self:Clear()
@@ -541,15 +625,16 @@ local function MakeSlot(parent: Instance, initIndex: number?): GuiObject
 		PreviewRefreshQueued = false
 		self.Tool = tool :: Tool
 
-		-- The creature preview controller fills visible viewports from their catch IDs.
+		-- The creature preview controller fills the inventory and hotbar thumbnail images.
 		local function showCreatureIcon(creatureTool: Tool): boolean
 			clearCreatureIcon()
 			local creatureId = creatureTool:GetAttribute("CreatureId")
-			if typeof(creatureId) ~= "string" then
+			local rodId = creatureTool:GetAttribute("RodId")
+			if typeof(creatureId) ~= "string" and typeof(rodId) ~= "string" then
 				return false
 			end
 
-			local view = Instance.new("ViewportFrame")
+			local view = if typeof(creatureId) == "string" then Instance.new("ImageLabel") else Instance.new("ViewportFrame")
 			view.Name = "CreatureIcon"
 			view.BackgroundTransparency = 1
 			view.BorderSizePixel = 0
@@ -561,7 +646,12 @@ local function MakeSlot(parent: Instance, initIndex: number?): GuiObject
 			corner.Name = "Corner"
 			corner.CornerRadius = SLOT_CORNER_RADIUS
 			corner.Parent = view
-			view:SetAttribute("CreaturePreviewId", creatureId)
+			if view:IsA("ImageLabel") then
+				view.ScaleType = Enum.ScaleType.Fit
+				view:SetAttribute("CreaturePreviewId", creatureId)
+			elseif typeof(rodId) == "string" then
+				MountRodIcon(view, rodId)
+			end
 			view.Parent = SlotFrame
 			return true
 		end
@@ -620,6 +710,7 @@ local function MakeSlot(parent: Instance, initIndex: number?): GuiObject
 
 		if tool:IsA("Tool") then
 			table.insert(ToolConnections, tool:GetAttributeChangedSignal("CreatureId"):Connect(queuePreviewRefresh))
+			table.insert(ToolConnections, tool:GetAttributeChangedSignal("RodId"):Connect(queuePreviewRefresh))
 		end
 		toolChangedConnection = tool.Changed:Connect(function(property: string): ()
 			if property == "TextureId" or property == "Name" or property == "ToolTip" then
@@ -628,7 +719,7 @@ local function MakeSlot(parent: Instance, initIndex: number?): GuiObject
 		end)
 		table.insert(ToolConnections, toolChangedConnection)
 		if transferredPreview then
-			-- Keep the existing camera and model when the tool moves between slots.
+			-- Keep the preview when the tool moves between slots.
 			transferredPreview.ZIndex = ToolIcon.ZIndex
 			transferredPreview.Parent = SlotFrame
 			showedCreature = true
@@ -640,7 +731,7 @@ local function MakeSlot(parent: Instance, initIndex: number?): GuiObject
 		local hotbarSlot: boolean = (self.Index <= NumberOfHotbarSlots)
 		local inventoryOpen: boolean = InventoryFrame.Visible
 
-		if (not hotbarSlot or inventoryOpen) and not UserInputService.VREnabled then
+		if (not hotbarSlot or inventoryOpen) and not UserInputService.VREnabled and not IsPinned(tool) then
 			SlotFrame.Draggable = true
 		end
 
@@ -664,10 +755,13 @@ local function MakeSlot(parent: Instance, initIndex: number?): GuiObject
 
 		SlotsByTool[tool] = self
 		LowestEmptySlot = FindLowestEmpty()
+		if hotbarSlot then
+			queueHotbarWarm()
+		end
 	end
 
 	-- Empty the slot of any tool data
-	function slot:Clear(keepPreview: boolean?): ViewportFrame?
+	function slot:Clear(keepPreview: boolean?): GuiObject?
 		if not self.Tool then
 			return nil
 		end
@@ -700,6 +794,9 @@ local function MakeSlot(parent: Instance, initIndex: number?): GuiObject
 		SlotsByTool[self.Tool] = nil
 		self.Tool = nil
 		LowestEmptySlot = FindLowestEmpty()
+		if self.Index <= NumberOfHotbarSlots then
+			queueHotbarWarm()
+		end
 		return preview
 	end
 
@@ -772,7 +869,7 @@ local function MakeSlot(parent: Instance, initIndex: number?): GuiObject
 
 	function slot:SetClickability(on: boolean): ...any -- (Happens on open/close arrow)
 		if self.Tool then
-			if UserInputService.VREnabled then
+			if UserInputService.VREnabled or IsPinned(self.Tool) then
 				SlotFrame.Draggable = false
 			else
 				SlotFrame.Draggable = not on
@@ -1124,7 +1221,7 @@ local function MakeSlot(parent: Instance, initIndex: number?): GuiObject
 					end
 				end
 				local closestSlot: any = closest[2]
-				if closestSlot ~= slot then
+				if closestSlot ~= slot and not IsPinned(closestSlot.Tool) then
 					slot:Swap(closestSlot)
 					if slot.Index > NumberOfHotbarSlots then
 						local tool: Tool = slot.Tool
@@ -1225,14 +1322,21 @@ local function OnChildAdded(child: Instance): () -- To Character or Backpack
 		slot:UpdateEquipView()
 	else -- New! Put into lowest hotbar slot or new inventory slot
 		slot = LowestEmptySlot or MakeSlot(UIGridFrame)
-		if tool:GetAttribute("NewCatch") == true then
-			-- Cast Rods For Fish: a fresh catch (FishingServer tags it) goes to the front of the
-			-- hotbar; every other tool shifts one slot along (the last hotbar tool spills into
-			-- the inventory). Same shuffle the starter-gear branch above uses.
-			for i: number = slot.Index, 2, -1 do
+		-- Cast Rods For Fish: a pinned tool (the rod) goes to slot 1; a fresh catch (FishingServer
+		-- tags it NewCatch) goes to the front of the hotbar, just after the pinned tool. Every other
+		-- tool shifts one slot along (the last hotbar tool spills into the inventory). Same shuffle
+		-- the starter-gear branch above uses.
+		local front: number? = nil
+		if IsPinned(tool) then
+			front = 1
+		elseif tool:GetAttribute("NewCatch") == true then
+			front = if IsPinned(Slots[1] and Slots[1].Tool) then 2 else 1
+		end
+		if front and slot.Index >= front then
+			for i: number = slot.Index, front + 1, -1 do
 				Slots[i - 1]:Swap(Slots[i])
 			end
-			Slots[1]:Fill(tool)
+			Slots[front]:Fill(tool)
 			if not InventoryFrame.Visible then
 				AdjustHotbarFrames()
 			end

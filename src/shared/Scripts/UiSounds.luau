@@ -10,6 +10,8 @@
 		UiSounds.Play("Announce")   announcement banners (Scripts/Notify.Announce: new bait / zone / plot)
 		UiSounds.Play("CatchBannerWhoosh" / "CatchBannerChime")   lucky catch announcement cue
 		UiSounds.Play("Reminder")   the offline earnings reminder announcement
+		UiSounds.Play("LuckBoost" / "CashBoost" / "PowerBoost" / "WormGift")
+		                            effect announcements (admin boosts, rainbow worm gifts; Scripts/Notify)
 		UiSounds.Play("Tick", pitch) one tick of a counting-up number (Welcome Back earnings);
 		                            pitch multiplies the speed so a count can rise as it goes
 		UiSounds.Play("MoneyLand", pitch) a flying money icon landing in the cash stat (Scripts/MoneyFly)
@@ -42,6 +44,11 @@ local SOUNDS: { [string]: { id: string?, volume: number, speed: number?, cooldow
 	WormUse = { id = nil, volume = 0.6 }, -- not picked yet
 	WormRise = { id = "rbxassetid://75223250925800", volume = 0.3, speed = 1.1 }, -- "Energy Charge Up" (DailySoundsFX), soft (user pick G3)
 	MoneyLand = { id = "rbxassetid://132948338000932", volume = 0.22, cooldown = 0.005 }, -- the success bubble pop, kept quiet (every icon pops)
+	-- Effect announcements (admin boosts / rainbow worm gift), one sound per effect (user picks 2026-12-04).
+	LuckBoost = { id = "rbxassetid://79711108594022", volume = 0.5 }, -- "moveglint"
+	CashBoost = { id = "rbxassetid://10066947742", volume = 0.7 }, -- RBLX UI Purchase, same as Purchase
+	PowerBoost = { id = "rbxassetid://126048949412823", volume = 0.5 }, -- "hr_powerup-20815"
+	WormGift = { id = "rbxassetid://86973704633088", volume = 0.8 }, -- "gift opening"
 }
 local COOLDOWN = 0.12
 

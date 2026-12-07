@@ -1,6 +1,6 @@
 --[[
 	Leaderboards
-	The global top-10 boards: the four lobby boards (Workspace.Leaderboards.<Id>, a SurfaceGui
+	The global top-10 boards: the lobby boards (Workspace.Leaderboards.<Id>, a SurfaceGui
 	with Board.Rows + Board.Templates First/Second/Third/Other) and the Support menu's Top
 	Donators list (MainFrame.SupportFrame ... LeaderboardFrame.Leaderboard). Services/Leaderboards
 	writes each player's stat to an OrderedDataStore and re-reads the top entries every
@@ -23,13 +23,15 @@ local RunService = game:GetService("RunService")
 local Shared = {}
 
 -- Seconds between refreshes (write stats + re-read the top entries). Change this one number:
--- the refresh loop and every board's footer ("Updates every minute") follow it.
-Shared.RefreshInterval = 60
+-- the refresh loop and every board's footer follow it.
+Shared.RefreshInterval = 120
 Shared.Rows = 10
 -- Ranks nobody holds yet still show a row: this name and value, and no avatar.
 Shared.EmptyName = "---"
 Shared.EmptyValue = "---"
 Shared.Environment = if RunService:IsStudio() then "Develop" else "Live"
+-- These accounts are excluded from live rankings, including Support.
+Shared.HiddenUserIds = if Shared.Environment == "Live" then { 11216452326 } else {}
 
 -- Footer text for an interval in seconds: 60 -> "Updates every minute", 600 -> "Updates every
 -- 10 minutes", 3600 -> "Updates every hour", 90 -> "Updates every 90 seconds".
@@ -50,7 +52,9 @@ Shared.Boards = {
 	{ Id = "TotalMoney", Stat = "totalEarned", Log = true, Format = "Money" },
 	{ Id = "MostAnimals", Stat = "totalCatches", Format = "Count" },
 	{ Id = "LuckiestCatch", Stat = "luckiestTraitCatch", StoreId = "LuckiestTraitCatch", Log = true, Format = "Odds" },
-	{ Id = "TopDonators", Stat = "robuxDonated", Format = "Robux" },
+	{ Id = "TopDonators", Stat = "robuxDonated", Format = "Robux", SupportOnly = true },
+	{ Id = "TopSpenders", Stat = "robuxSpent", Format = "Robux" },
+	{ Id = "Playtime", Stat = "totalPlaytime", Format = "Duration" },
 }
 
 -- The Support menu's list shows this board.
@@ -99,6 +103,15 @@ end
 -- Robux values always use the U+E002 Robux glyph (lobby boards and Support menu). `robuxGlyph`
 -- is kept for call-site compatibility but no longer changes the output.
 function Shared.FormatValue(board, value: number, robuxGlyph: boolean?): string
+	if board.Format == "Duration" then
+		local seconds = math.floor(value)
+		if seconds >= 3600 then
+			return `{seconds // 3600}h {(seconds // 60) % 60}m`
+		elseif seconds >= 60 then
+			return `{seconds // 60}m {seconds % 60}s`
+		end
+		return `{seconds}s`
+	end
 	local NumberFormat = require(script.Parent.Parent:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
 	local function number(amount)
 		return if amount < 1e6 then NumberFormat.Commas(amount) else NumberFormat.Abbreviate(amount)

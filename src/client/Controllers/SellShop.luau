@@ -31,7 +31,7 @@ local Workspace = game:GetService("Workspace")
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local FishingCreatures = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("FishingCreatures"))
 local Rarities = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Rarities"))
-local CreatureIcon = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("CreatureIcon"))
+local CreatureThumbnails = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("CreatureThumbnails"))
 local BackpackGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("BackpackGate"))
 local MenuMovement = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MenuMovement"))
 local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MainGuiLayout"))
@@ -84,8 +84,6 @@ local animalsScale = 0.906
 local padScale = 0.015
 local cardAspect = 5.722
 
--- Viewport -> creature id currently shown in it. Only rows near the scroll window are mounted.
-local mounted: { [ViewportFrame]: string } = {}
 
 -- ScreenGui -> whether it was enabled before the shop opened. BackpackGui is left to BackpackGate.
 local heldGuis: { [ScreenGui]: boolean } = {}
@@ -179,15 +177,6 @@ function Local.Rows(): { Row }
 		return a.id < b.id
 	end)
 	return rows
-end
-
--- Animal pictures come from Scripts/CreatureIcon, shared with every other GUI.
-function Local.ClearModel(view: ViewportFrame)
-	CreatureIcon.Clear(view)
-end
-
-function Local.MountModel(view: ViewportFrame, id: string)
-	FishingCreatures.WatchIcon(view, id) -- id may be a variant key: shows its mutation colours
 end
 
 function Local.Pin(gui: GuiObject, size: UDim2, position: UDim2, window: Vector2)
@@ -286,6 +275,7 @@ function Local.PaintCard(card: GuiObject, row: Row)
 	local image = Local.Find(card, "Image")
 	if image and image:IsA("ImageLabel") then
 		image.Image = Local.Card(rarity)
+		CreatureThumbnails.ReplaceViewport(image)
 	end
 
 	local priceText = Local.FormatCash(row.price)
@@ -343,7 +333,7 @@ end
 
 function Local.NearWindow(card: GuiObject): boolean
 	local height = card.AbsoluteSize.Y
-	-- Zero means the row has not been laid out yet. Treating it as visible mounts every card.
+	-- Zero means the row has not been laid out yet. Wait for layout before assigning the image.
 	if height < 1 then
 		return false
 	end
@@ -364,17 +354,8 @@ function Local.SyncPreviews()
 		local id = card:GetAttribute("CreatureId")
 		local image = card:FindFirstChild("Image")
 		local view = image and image:FindFirstChild("AnimalModel")
-		if not (view and view:IsA("ViewportFrame") and typeof(id) == "string") then
-			continue
-		end
-		if Local.NearWindow(card) then
-			if mounted[view] ~= id then
-				Local.MountModel(view, id)
-				mounted[view] = id
-			end
-		elseif mounted[view] then
-			Local.ClearModel(view)
-			mounted[view] = nil
+		if view and view:IsA("ImageLabel") and typeof(id) == "string" and Local.NearWindow(card) then
+			CreatureThumbnails.Show(view, id)
 		end
 	end
 end
@@ -383,7 +364,6 @@ function Local.Rebuild()
 	if not open then
 		return
 	end
-	table.clear(mounted)
 	local rows = Local.Rows()
 	local total = 0
 	for _, row in rows do
@@ -563,7 +543,6 @@ function Local.Close()
 	open = false
 	Local.SetConfirmAll(false)
 	shop.Visible = false
-	table.clear(mounted)
 	Local.RestoreChrome()
 	Local.RestoreFishingChrome()
 	Local.RestoreOtherGuis()

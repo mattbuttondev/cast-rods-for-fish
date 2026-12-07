@@ -21,8 +21,10 @@
 ]]
 
 local Shared = {}
+Shared.RainbowGradientTag = "RainbowCreatureGradient"
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CollectionService = game:GetService("CollectionService")
 
 local Config = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Variants"))
 
@@ -336,7 +338,7 @@ local function luminance(color: Color3): number
 end
 
 -- Recolours every part toward the mutation colour, keeping each block's light/dark so the
--- details (eyes, stripes) still read. Rainbow paints hue bands nose to tail.
+-- details (eyes, stripes) still read. Rainbow viewport previews use a still gradient.
 function Shared.Recolor(model: Model, mutation: any)
 	if not mutation or mutation.Id == "None" then
 		return
@@ -367,18 +369,23 @@ end
 
 -- Recolours for the mutation and, if `scale`, grows the model by the visual size multiplier
 -- (about its pivot). Call before welding / anchoring changes.
-function Shared.ApplyLook(model: Model, key: string, scale: boolean?)
+function Shared.ApplyLook(model: Model, key: string, scale: boolean?, preview: boolean?)
 	local variant = Shared.Parse(key)
 	if not variant then
 		return
 	end
-	Shared.Recolor(model, variant.mutation)
+	if not variant.mutation.Rainbow or preview then
+		Shared.Recolor(model, variant.mutation)
+	end
 	if scale and variant.sizeMultiplier ~= 1 then
 		model:ScaleTo(model:GetScale() * math.min(variant.sizeMultiplier, Config.VisualMaxMultiplier) ^ Config.VisualExponent)
 	end
 	model:SetAttribute("Mutation", variant.mutation.Id)
 	model:SetAttribute("Size", variant.size.Id)
 	model:SetAttribute("SizeMultiplier", variant.sizeMultiplier)
+	if variant.mutation.Rainbow and not preview then
+		CollectionService:AddTag(model, Shared.RainbowGradientTag)
+	end
 end
 
 return Shared

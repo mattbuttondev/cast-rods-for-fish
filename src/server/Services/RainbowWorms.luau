@@ -105,12 +105,12 @@ function Shared.Grant(player: Player, quantity: number): boolean
 	return true
 end
 
-local function grantPurchase(player: Player): boolean
+local function grantPurchase(player: Player): (boolean, string?)
 	if not Shared.Grant(player, 1) then
 		return false
 	end
 	task.defer(Local.Prepare, player)
-	return true
+	return true, "purchased 1 Rainbow Worm"
 end
 
 function Shared.OnStart()

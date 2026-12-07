@@ -6,8 +6,8 @@
 
 	Each stage lists a fixed roster from Configs.Creatures, in the order below.
 	A caught animal shows its name; one you have never caught shows "???".
-	Each card's AnimalModel viewport shows that creature, and so does the one on
-	SelectedAnimalFrame. A locked one is drawn black so its colours stay hidden.
+	Each card and the selected animal panel show a thumbnail. A locked animal is drawn
+	as a silhouette so its colours stay hidden.
 	The first animal starts selected. Clicking a card selects that one.
 ]]
 
@@ -21,7 +21,7 @@ local RunService = game:GetService("RunService")
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local Rarities = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Rarities"))
 local Creatures = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Creatures"))
-local CreatureIcon = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("CreatureIcon"))
+local CreatureThumbnails = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("CreatureThumbnails"))
 local BackpackGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("BackpackGate"))
 local MenuMovement = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MenuMovement"))
 local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MainGuiLayout"))
@@ -30,7 +30,7 @@ local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForCh
 local STAGES = {
 	{
 		Stage = 1,
-		Title = "Pond",
+		Title = "Fishing Pond",
 		Container = "rbxassetid://134671052467717",
 		Icon = "rbxassetid://123031375346311",
 		Animals = {
@@ -46,7 +46,7 @@ local STAGES = {
 	},
 	{
 		Stage = 2,
-		Title = "River",
+		Title = "River Valley",
 		Container = "rbxassetid://92345387111817",
 		Icon = "rbxassetid://100304497685010",
 		Animals = {
@@ -62,7 +62,7 @@ local STAGES = {
 	},
 	{
 		Stage = 3,
-		Title = "Tropical",
+		Title = "Tropical Ocean",
 		Container = "rbxassetid://106735870452045",
 		Icon = "rbxassetid://128705782303536",
 		Animals = {
@@ -78,7 +78,7 @@ local STAGES = {
 	},
 	{
 		Stage = 4,
-		Title = "Coral",
+		Title = "Coral Reef",
 		Container = "rbxassetid://84701283542084",
 		Icon = "rbxassetid://79730109502443",
 		Animals = {
@@ -94,7 +94,7 @@ local STAGES = {
 	},
 	{
 		Stage = 5,
-		Title = "Swamp",
+		Title = "Murky Swamp",
 		Container = "rbxassetid://126631893796172",
 		Icon = "rbxassetid://88425821841648",
 		Animals = {
@@ -110,7 +110,7 @@ local STAGES = {
 	},
 	{
 		Stage = 6,
-		Title = "Tundra",
+		Title = "Frozen Tundra",
 		Container = "rbxassetid://115198905096505",
 		Icon = "rbxassetid://133934421977990",
 		Animals = {
@@ -126,7 +126,7 @@ local STAGES = {
 	},
 	{
 		Stage = 7,
-		Title = "Volcanic",
+		Title = "Volcanic Waters",
 		Container = "rbxassetid://101098342569157",
 		Icon = "rbxassetid://105138390534934",
 		Animals = {
@@ -142,7 +142,7 @@ local STAGES = {
 	},
 	{
 		Stage = 8,
-		Title = "Prehistoric",
+		Title = "Prehistoric World",
 		Container = "rbxassetid://84151960368639",
 		Icon = "rbxassetid://92708420759194",
 		Animals = {
@@ -158,7 +158,7 @@ local STAGES = {
 	},
 	{
 		Stage = 9,
-		Title = "Atlantis",
+		Title = "Ancient Atlantis",
 		Container = "rbxassetid://97321719286671",
 		Icon = "rbxassetid://134672769123087",
 		Animals = {
@@ -174,7 +174,7 @@ local STAGES = {
 	},
 	{
 		Stage = 10,
-		Title = "Abyss",
+		Title = "The Abyss",
 		Container = "rbxassetid://139710891172461",
 		Icon = "rbxassetid://71688500296380",
 		Animals = {
@@ -188,7 +188,84 @@ local STAGES = {
 			"KrakenLord",
 		},
 	},
+	{
+		Stage = 11,
+		Title = "Lunar Lagoon",
+		Container = "rbxassetid://95388265230315",
+		Icon = "rbxassetid://123681222470309",
+		Animals = {
+			"MoonRabbitSeal",
+			"AstroGuppy",
+			"MoonCrab",
+			"CrescentEel",
+			"RocketShark",
+			"OrbitJelly",
+			"MoonDragon",
+			"LunarWhale",
+		},
+	},
+	{
+		Stage = 12,
+		Title = "Future Falls",
+		Container = "rbxassetid://110887720739546",
+		Icon = "rbxassetid://115124515278234",
+		Animals = {
+			"ByteBass",
+			"CyberWolf",
+			"MechScorpion",
+			"DronePhoenix",
+			"MechaOctopus",
+			"RoboTitan",
+			"MechaRex",
+			"CyberDragon",
+		},
+	},
 }
+
+-- Index display overrides for creatures whose catalog rarity is used by gameplay.
+local INDEX_RARITY_BY_ID = {
+	-- Murky Swamp
+	MushroomToad = "Rare",
+	BogSnapper = "Epic",
+	MireBloom = "Legendary",
+	BogGolem = "Mythic",
+	-- Frozen Tundra
+	FrostSeal = "Rare",
+	FrostWalrus = "Epic",
+	FrostNarwhal = "Legendary",
+	FrostGolem = "Mythic",
+	-- Volcanic Waters
+	MagmaCoil = "Epic",
+	MagmaCrawler = "Legendary",
+	Magmasaur = "Mythic",
+	MagmaDrake = "Secret",
+	-- Prehistoric World
+	CrestfinSaurus = "Epic",
+	FrillHornSaur = "Legendary",
+	SpinebackSaur = "Mythic",
+	CrestwingPtero = "Secret",
+	-- Ancient Atlantis
+	RuneShark = "Legendary",
+	RuinwingManta = "Mythic",
+	PlumeSerpent = "Secret",
+	AtlanteanGuardian = "Divine",
+	-- The Abyss
+	AbyssAngler = "Legendary",
+	IronNautilus = "Mythic",
+	VoidMoth = "Secret",
+	HaloSentinel = "Divine",
+	-- Lunar Lagoon
+	AstroGuppy = "Mythic",
+	CrescentEel = "Secret",
+	OrbitJelly = "Divine",
+	LunarWhale = "Celestial",
+	-- Future Falls
+	ByteBass = "Mythic",
+	MechScorpion = "Secret",
+	MechaOctopus = "Divine",
+	MechaRex = "Celestial",
+}
+
 
 type Slot = {
 	id: string,
@@ -196,10 +273,18 @@ type Slot = {
 	rarity: string,
 	button: ImageButton,
 	nameLabel: TextLabel,
-	view: ViewportFrame?,
+	thumbnail: ImageLabel?,
+	thumbnailSheet: string,
+	thumbnailOffset: Vector2,
 }
 
 type StageUi = {
+	frame: Frame,
+	artLoaded: boolean,
+	banner: ImageLabel?,
+	icon: ImageLabel?,
+	bannerImage: string,
+	iconImage: string,
 	completion: TextLabel,
 	countLabel: TextLabel,
 	fill: Frame,
@@ -208,13 +293,6 @@ type StageUi = {
 
 -- Pixel layout of FishingPondStage before it was converted to scale. Stage width is the
 -- scrolling frame's width; scrollH is that frame's height, which scale is relative to.
--- Stage banner/icon art is only set from code, so hand it to Controllers/GuiPreload.
-Shared.PreloadImages = {}
-for _, info in STAGES do
-	table.insert(Shared.PreloadImages, info.Container)
-	table.insert(Shared.PreloadImages, info.Icon)
-end
-
 local DESIGN = {
 	stageW = 868,
 	scrollH = 495,
@@ -251,7 +329,7 @@ local list: UIListLayout? = nil
 -- same fraction of the live window.
 local stagePadScale = 0
 local selectedImage: ImageLabel
-local selectedView: ViewportFrame? = nil
+local selectedThumbnail: ImageLabel? = nil
 local selectedName: TextLabel
 local selectedRarity: TextLabel
 local overallFill: Frame
@@ -285,22 +363,37 @@ function Local.IsUnlocked(id: string): boolean
 	return Data.client.index[id]() == true
 end
 
--- Animal pictures come from Scripts/CreatureIcon, shared with every other GUI.
-function Local.ClearModel(view: ViewportFrame)
-	CreatureIcon.Clear(view)
-end
-
-function Local.MountModel(view: ViewportFrame, id: string)
-	CreatureIcon.Watch(view, id)
-end
-
-function Local.PaintModel(slot: Slot, unlocked: boolean)
-	local view = slot.view
-	if not view then
+function Local.UpdateThumbnails()
+	if not open then
 		return
 	end
-	-- Tints only the rendered model, so a locked creature is a black shape.
-	view.ImageColor3 = if unlocked then Color3.new(1, 1, 1) else Color3.new(0, 0, 0)
+	local top = scrolling.AbsolutePosition.Y
+	local window = scrolling.AbsoluteWindowSize.Y
+	if window <= 0 then
+		return
+	end
+	-- Request the next screen of thumbnails while the player is still scrolling.
+	local bottom = top + 2 * window
+	for _, stage in stages do
+		local frame = stage.frame
+		local y = frame.AbsolutePosition.Y
+		if y < bottom and y + frame.AbsoluteSize.Y > top then
+			if not stage.artLoaded then
+				stage.artLoaded = true
+				if stage.banner then
+					stage.banner.Image = stage.bannerImage
+				end
+				if stage.icon then
+					stage.icon.Image = stage.iconImage
+				end
+			end
+			for _, slot in stage.slots do
+				if slot.thumbnail and not slot.thumbnail.IsLoaded then
+					CreatureThumbnails.SetImage(slot.thumbnail, slot.thumbnailSheet)
+				end
+			end
+		end
+	end
 end
 
 function Local.Percent(part: number, whole: number): number
@@ -411,20 +504,22 @@ function Local.PaintSelected()
 		selectedName.Text = "???"
 		selectedRarity.Text = ""
 		selectedImage.Image = Local.Card("Common")
-		if selectedView then
-			Local.ClearModel(selectedView)
-			selectedView.ImageColor3 = Color3.new(1, 1, 1)
+		if selectedThumbnail then
+			CreatureThumbnails.SetImage(selectedThumbnail, "")
 		end
 		return
 	end
 	local unlocked = Local.IsUnlocked(slot.id)
 	selectedName.Text = if unlocked then slot.displayName else "???"
-	selectedRarity.Text = Rarities.Name(slot.rarity)
+	selectedRarity.Text = slot.rarity
 	selectedName.TextColor3 = Rarities.Color(slot.rarity)
 	selectedImage.Image = Local.Card(slot.rarity)
-	if selectedView then
-		Local.MountModel(selectedView, slot.id)
-		selectedView.ImageColor3 = if unlocked then Color3.new(1, 1, 1) else Color3.new(0, 0, 0)
+	if selectedThumbnail then
+		selectedThumbnail.ImageRectOffset = slot.thumbnailOffset
+		selectedThumbnail.ImageColor3 = if unlocked then Color3.new(1, 1, 1) else Color3.new(0, 0, 0)
+		if open then
+			CreatureThumbnails.SetImage(selectedThumbnail, slot.thumbnailSheet)
+		end
 	end
 end
 
@@ -450,7 +545,9 @@ function Local.Refresh()
 			total += 1
 			local on = Local.IsUnlocked(slot.id)
 			slot.nameLabel.Text = if on then slot.displayName else "???"
-			Local.PaintModel(slot, on)
+			if slot.thumbnail then
+				slot.thumbnail.ImageColor3 = if on then Color3.new(1, 1, 1) else Color3.new(0, 0, 0)
+			end
 			if on then
 				unlocked += 1
 				stageUnlocked += 1
@@ -475,15 +572,33 @@ function Local.BuildStage(stage: Frame, info, order: number, buttonTemplate: Ima
 
 	local banner = Local.Find(stage, "Stage")
 	if banner and banner:IsA("ImageLabel") then
-		banner.Image = info.Container
+		banner.Image = ""
 	end
 	local icon = Local.Find(banner, "Icon")
 	if icon and icon:IsA("ImageLabel") then
-		icon.Image = info.Icon
+		icon.Image = ""
 	end
 	local title = Local.Label(banner, "Name")
 	if title then
-		title.Text = info.Title
+		-- One word per line ("The\nAbyss"), scaled to fit, capped so
+		-- names don't balloon.
+		title.Text = (string.gsub(info.Title, " ", "\n"))
+		title.TextWrapped = true
+		title.TextScaled = true
+		local cap = title:FindFirstChildOfClass("UITextSizeConstraint")
+			or Instance.new("UITextSizeConstraint")
+		cap.MaxTextSize = 20
+		cap.MinTextSize = 10
+		cap.Parent = title
+		-- Two-line box: fills the gap above the icon (the template's 3.92
+		-- aspect only fits one line, which shrank the text).
+		title.Position = UDim2.fromScale(0.5, 0.03)
+		title.Size = UDim2.fromScale(title.Size.X.Scale, 0.22)
+		title.LineHeight = 0.85
+		local aspect = title:FindFirstChildOfClass("UIAspectRatioConstraint")
+		if aspect then
+			aspect.AspectRatio = 2.2
+		end
 	end
 	local completion = Local.Label(banner, "Completion")
 	local animals = Local.Find(stage, "Animals")
@@ -506,10 +621,11 @@ function Local.BuildStage(stage: Frame, info, order: number, buttonTemplate: Ima
 
 	local slots: { Slot } = {}
 	for index, entry in entries do
+		local rarity = Rarities.Get(INDEX_RARITY_BY_ID[entry.Id] or entry.Rarity).Id
 		local button = buttonTemplate:Clone()
 		button.Name = entry.Id
 		button.LayoutOrder = index
-		button.Image = Local.Card(entry.Rarity)
+		button.Image = Local.Card(rarity)
 		button.Parent = animals
 		button:SetAttribute("CreatureId", entry.Id)
 		local nameLabel = Local.Label(button, "Name")
@@ -519,24 +635,27 @@ function Local.BuildStage(stage: Frame, info, order: number, buttonTemplate: Ima
 			continue
 		end
 		if rarityLabel then
-			rarityLabel.Text = Rarities.Name(entry.Rarity)
+			rarityLabel.Text = rarity
 		end
-		nameLabel.TextColor3 = Rarities.Color(entry.Rarity)
+		nameLabel.TextColor3 = Rarities.Color(rarity)
 		local displayName = if typeof(entry.DisplayName) == "string" and entry.DisplayName ~= ""
 			then entry.DisplayName
 			else entry.Id
-		local view = button:FindFirstChild("AnimalModel")
-		local viewport = if view and view:IsA("ViewportFrame") then view else nil
-		if viewport then
-			Local.MountModel(viewport, entry.Id)
+		local thumbnail = CreatureThumbnails.ReplaceViewport(button)
+		local sprite = CreatureThumbnails.Get(entry.Id)
+		local offset = if sprite then sprite.offset else Vector2.zero
+		if thumbnail then
+			thumbnail.ImageRectOffset = offset
 		end
 		local slot: Slot = {
 			id = entry.Id,
 			displayName = displayName,
-			rarity = if typeof(entry.Rarity) == "string" then entry.Rarity else "Common",
+			rarity = rarity,
 			button = button,
 			nameLabel = nameLabel,
-			view = viewport,
+			thumbnail = thumbnail,
+			thumbnailSheet = if sprite then sprite.image else "",
+			thumbnailOffset = offset,
 		}
 		button.Activated:Connect(function()
 			Local.Select(slot)
@@ -545,6 +664,12 @@ function Local.BuildStage(stage: Frame, info, order: number, buttonTemplate: Ima
 	end
 
 	return {
+		frame = stage,
+		artLoaded = false,
+		banner = if banner and banner:IsA("ImageLabel") then banner else nil,
+		icon = if icon and icon:IsA("ImageLabel") then icon else nil,
+		bannerImage = info.Container,
+		iconImage = info.Icon,
 		completion = completion,
 		countLabel = countLabel,
 		fill = fill :: Frame,
@@ -607,7 +732,11 @@ function Local.SetOpen(on: boolean)
 		BackpackGate.Hide("Index")
 		scrolling.CanvasPosition = Vector2.zero
 		indexFrame.Visible = true
-		task.defer(Local.FitCanvas)
+		Local.PaintSelected()
+		task.defer(function()
+			Local.FitCanvas()
+			Local.UpdateThumbnails()
+		end)
 	else
 		indexFrame.Visible = false
 		Local.RestoreChrome()
@@ -690,8 +819,7 @@ function Shared.OnStart()
 		return
 	end
 	selectedImage = image
-	local preview = image:FindFirstChild("AnimalModel")
-	selectedView = if preview and preview:IsA("ViewportFrame") then preview else nil
+	selectedThumbnail = CreatureThumbnails.ReplaceViewport(image)
 	selectedName = nameLabel
 	selectedRarity = rarityLabel
 	overallFill = fill
@@ -734,8 +862,12 @@ function Shared.OnStart()
 		end
 		layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(Local.FitCanvas)
 	end
+	scrolling:GetPropertyChangedSignal("CanvasPosition"):Connect(Local.UpdateThumbnails)
 	scrolling:GetPropertyChangedSignal("AbsoluteWindowSize"):Connect(function()
-		task.defer(Local.FitCanvas)
+		task.defer(function()
+			Local.FitCanvas()
+			Local.UpdateThumbnails()
+		end)
 	end)
 	task.defer(Local.FitCanvas)
 
