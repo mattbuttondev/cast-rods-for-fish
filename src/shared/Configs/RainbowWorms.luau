@@ -36,12 +36,12 @@ Shared.ReadyAttribute = "RainbowWormReady"
 -- Power meter result on the boosted throw.
 Shared.ForcedPower = 20
 
--- On its own, a worm uses these rolls for mutation and size. With global Luck active,
--- it adds this many complete catch rolls to the global boost's rolls.
+-- On its own, a worm uses these rolls for mutation and size. With other luck active,
+-- the combined value is the number of complete catches rolled.
 Shared.LuckRolls = 100
 
-function Shared.LuckWithBoost(globalLuck: number): number
-	return Shared.LuckRolls + (if globalLuck > 1 then globalLuck else 0)
+function Shared.LuckWithBoost(globalLuck: number, rodBonus: number): number
+	return Shared.LuckRolls + (if globalLuck > 1 then globalLuck else 0) + rodBonus
 end
 
 -- Developer Product that buys one rainbow worm. 0 = the button says it's coming soon.

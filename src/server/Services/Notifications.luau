@@ -14,8 +14,11 @@ local Shared = {}
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AnnouncementConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Announcements"))
 local FishingCreatures = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("FishingCreatures"))
+local NumberFormat = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("NumberFormat"))
+local ChatAnnouncements = require(script.Parent:WaitForChild("ChatAnnouncements"))
+local AnnouncementRichText = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("AnnouncementRichText"))
 
-local KINDS = { Success = true, Error = true, Notice = true }
+local KINDS = { Success = true, Error = true, Notice = true, RecoveredCatch = true }
 local SOUNDS = { Success = true, Error = true, Purchase = true, None = true }
 
 local remote: RemoteEvent? = nil
@@ -50,8 +53,12 @@ function Shared.Send(player: Player, kind: string, text: string, sound: string?)
 	getRemote():FireClient(player, kind, text, if sound and SOUNDS[sound] then sound else nil)
 end
 
-function Shared.BroadcastGeneric(text: string, animated: boolean, speed: string, displayTime: number, styles: string?)
-	getRemote():FireAllClients("Generic", text, nil, animated, speed, displayTime, styles)
+function Shared.BroadcastGeneric(text: string, animated: boolean, speed: string, displayTime: number, styles: string?, adminBanner: boolean?, senderId: number?)
+	local kind = if adminBanner then "AdminMessage" else "Generic"
+	if adminBanner then
+		text, styles = AnnouncementRichText.WithAdminPrefix(text, styles)
+	end
+	getRemote():FireAllClients(kind, text, nil, animated, speed, displayTime, styles, senderId)
 end
 
 function Shared.AnnounceBoost(player: Player, effect: string, multiplier: number, endsAt: number)
@@ -73,6 +80,19 @@ function Shared.AnnounceLuckyCatch(catcher: Player, key: string)
 	else
 		getRemote():FireClient(catcher, "LuckyCatch", catcher.Name, key, oneIn)
 	end
+end
+
+function Shared.AnnounceCatchInChat(catcher: Player, key: string)
+	local oneIn = FishingCreatures.RevealOdds(key)
+	local tier, revealTier = AnnouncementConfig.LuckyCatchTier(oneIn)
+	if not tier or not tier.ServerWide then
+		return
+	end
+
+	local name = FishingCreatures.DisplayName(key)
+	local label = revealTier.Label:gsub("!+$", "")
+	local odds = NumberFormat.Abbreviate(oneIn, 2):upper()
+	ChatAnnouncements.Broadcast(`@{catcher.Name} caught {name}! ({label} · 1 in {odds})`, nil, oneIn, key)
 end
 
 function Shared.OnStart()

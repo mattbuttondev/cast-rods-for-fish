@@ -8,6 +8,7 @@ local RunService = game:GetService("RunService")
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local RateLimit = require(script.Parent.Parent.Utils.RateLimit)
 local allowRequest = RateLimit.new(6, 1)
+local allowAdminGrant = RateLimit.new(3, 1)
 local ProfileSaves = require(script.Parent.Parent.Utils.ProfileSaves)
 local Scripts = ReplicatedStorage:WaitForChild("Scripts")
 local FishingZones = require(Scripts:WaitForChild("FishingZones"))
@@ -16,12 +17,15 @@ local TutorialGate = require(Scripts:WaitForChild("TutorialGate"))
 local FishingCreatures = require(Scripts:WaitForChild("FishingCreatures"))
 local Progression = require(Scripts:WaitForChild("Progression"))
 local CreatureVariants = require(Scripts:WaitForChild("CreatureVariants"))
+local CreatureDelivery = require(script.Parent:WaitForChild("CreatureDelivery"))
 local Leveling = require(script.Parent:WaitForChild("Leveling"))
 local Leaderboards = require(script.Parent:WaitForChild("Leaderboards"))
 local Notifications = require(script.Parent:WaitForChild("Notifications"))
 local RainbowWorms = require(script.Parent:WaitForChild("RainbowWorms"))
 local RainbowWormsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("RainbowWorms"))
+local RodsConfig = require(ReplicatedStorage.Configs.Rods)
 local VariantsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Variants"))
+local CreaturesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Creatures"))
 local AdminConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Admin"))
 local GlobalEffects = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("GlobalEffects"))
 local StagesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Stages"))
@@ -30,6 +34,10 @@ local castRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CastR
 
 -- Every accepted tap starts the cooldown, even if the throw is abandoned.
 local COOLDOWN = 5
+local SECRET_CAST_CHANCE = 100
+local SECRET_CAST_LUCK = 8
+local SECOND_CAST_SECRET_CHANCE = 10
+local SECOND_CAST_LUCK = 50
 local MIN_CATCH_DELAY = 2
 local ZONE_MARGIN = 4 -- extra leeway for latency
 local METER_START_LEAD = 0.25
@@ -49,6 +57,8 @@ type CastReady = {
 	key: string?,
 	traits: any,
 	lucky: boolean,
+	castStyle: string?,
+	secretLuck: number?,
 }
 type PendingCatch = {
 	attempt: CastReady,
@@ -63,6 +73,7 @@ local nextTapAt: { [Player]: number } = {}
 local lastCooldownNotice: { [Player]: number } = {}
 local tapped: { [Player]: CastReady } = {}
 local pendingAwards: { [Player]: PendingCatch } = {}
+local pendingReveals: { [Player]: { requestId: number, key: string } } = {}
 local respawnNotices: { [Player]: boolean } = {}
 local RESPAWN_NOTICE = "You respawned before your throw finished. Your catch is in your inventory."
 local plotReturns: { [Player]: PlotReturn } = {}
@@ -120,7 +131,7 @@ function Local.FindCreatureTools(player: Player, creatureId: string): { Tool }
 	return tools
 end
 
--- Backpack tools carry the catch ID and a grip. Clients render the equipped creature.
+-- Backpack tools carry the catch ID and a grip. CreatureDelivery attaches the equipped model.
 function Local.BuildCreatureTool(creatureId: string): Tool?
 	local id = FishingCreatures.ResolveId(creatureId)
 	local template = if id then FishingCreatures.Template(id) else nil
@@ -223,6 +234,15 @@ function Local.FinishFirstCatchStep(data)
 	end
 end
 
+function Local.AddOwnedCreature(data, id: string, base: string): number
+	if data.index[base]() ~= true then
+		data.index[base](true)
+	end
+	local count = Local.CountOf(data.inventory[id]()) + 1
+	data.inventory[id](count)
+	return count
+end
+
 function Local.RecordCatch(player: Player, creatureId: string)
 	local id = FishingCreatures.ResolveId(creatureId)
 	if not id then
@@ -244,11 +264,7 @@ function Local.RecordCatch(player: Player, creatureId: string)
 	end
 	data.lastCatch(id) -- for the free repeat upgrade
 	local base = FishingCreatures.BaseId(id) :: string
-	if data.index[base]() ~= true then
-		data.index[base](true)
-	end
-	local count = Local.CountOf(data.inventory[id]()) + 1
-	data.inventory[id](count)
+	local count = Local.AddOwnedCreature(data, id, base)
 	Leaderboards.NoteCatch(player, id)
 	Local.FinishFirstCatchStep(data)
 	ProfileSaves.Request(player)
@@ -366,23 +382,48 @@ function Local.SetPlanted(player: Player, on: boolean)
 	Local.PaintCasting(player)
 end
 
--- A fractional multiplier adds one more roll with the matching probability.
-local function luckRolls(multiplier: number): number
-	local whole = math.floor(multiplier)
-	local fraction = multiplier - whole
+function Local.OpeningCasts(data): number
+	local saved = data.openingCasts()
+	if typeof(saved) == "number" and saved >= 0 then
+		return math.min(math.floor(saved), 2)
+	end
+
+	local caught = Local.CountOf(data.totalCatches())
+	local completed = Local.CountOf(data.tutorialCompletedSteps())
+	if caught >= 2 or completed >= TutorialConfig.Steps.ThrowAgain then
+		return 2
+	end
+	local lastCatch = data.lastCatch()
+	if caught == 1 or completed >= TutorialConfig.Steps.FirstCatch or Local.CountOf(data.bestStage()) > 0
+		or (typeof(lastCatch) == "string" and lastCatch ~= "")
+	then
+		return 1
+	end
+	return 0
+end
+
+-- A fractional roll adds one more candidate with the matching probability.
+local function luckRolls(rolls: number): number
+	local whole = math.floor(rolls)
+	local fraction = rolls - whole
 	return if fraction > 0 and math.random() < fraction then whole + 1 else whole
 end
 
 -- Roll complete candidates from the cast's bait pool and award its highest rarity score.
-function Local.RollCatch(player: Player, stage: number, depth: number, lucky: boolean)
-	local luck = GlobalEffects.GetMultiplier("Luck")
+function Local.RollCatch(player: Player, stage: number, depth: number, lucky: boolean, castBonus: number)
+	local data = Data.server[player]
+	local globalLuck = GlobalEffects.GetMultiplier("Luck")
+	local rodBonus = RodsConfig.ExtraLuckOf(data and data.equippedRod())
+	local normalRolls = globalLuck + rodBonus
+	local boostedRolls = normalRolls + castBonus
+	local wormLuck = if lucky then RainbowWormsConfig.LuckWithBoost(globalLuck, rodBonus) else nil
 	local reserved = nextTraits[player]
 	local candidates
-	if not lucky and reserved and reserved.luck == luck then
+	if not lucky and reserved and reserved.rolls == boostedRolls then
 		candidates = reserved.candidates
 	else
-		local stacked = lucky and luck > 1
-		local count = luckRolls(if stacked then RainbowWormsConfig.LuckWithBoost(luck) else luck)
+		local stacked = lucky and (globalLuck > 1 or rodBonus > 0 or castBonus > 0)
+		local count = luckRolls(if stacked and wormLuck then wormLuck + castBonus else boostedRolls)
 		-- A worm on its own uses the trait odds shown in the lucky-cast panel.
 		local traitRolls = if lucky and not stacked then RainbowWormsConfig.LuckRolls else 1
 		local rng = Random.new()
@@ -391,11 +432,10 @@ function Local.RollCatch(player: Player, stage: number, depth: number, lucky: bo
 			candidates[index] = CreatureVariants.Roll(rng, traitRolls)
 		end
 		if not lucky then
-			nextTraits[player] = { luck = luck, candidates = candidates }
+			nextTraits[player] = { rolls = boostedRolls, candidates = candidates }
 		end
 	end
 
-	local data = Data.server[player]
 	local bite = FishingCreatures.BaitRoller(data and data.equippedBait(), stage, depth, player)
 	local key, traits = nil, candidates[1]
 	local bestScore = 0
@@ -418,7 +458,8 @@ function Local.RollCatch(player: Player, stage: number, depth: number, lucky: bo
 			key = repeatTo
 		end
 	end
-	return key, traits, luck
+	local claimedLuck = wormLuck or (if rodBonus > 0 then normalRolls - 1 else nil)
+	return key, traits, claimedLuck, globalLuck
 end
 
 function Local.FinishCatch(player: Player, key: string)
@@ -430,6 +471,14 @@ end
 function Local.QueueCatch(player: Player, tap: CastReady, key: string?, requestId: number?, rewardAt: number)
 	local pending = { attempt = tap, reset = requestId == nil }
 	pendingAwards[player] = pending
+	local castData = Data.server[player]
+	if castData then
+		local openingCasts = Local.OpeningCasts(castData)
+		if openingCasts < 2 then
+			castData.openingCasts(openingCasts + 1)
+			ProfileSaves.Request(player)
+		end
+	end
 	local function finish()
 		if pendingAwards[player] ~= pending or player.Parent ~= Players then
 			return
@@ -457,11 +506,14 @@ function Local.QueueCatch(player: Player, tap: CastReady, key: string?, requestI
 		if not pending.reset and player.Character == tap.character and requestId then
 			if key then
 				plotReturns[player] = { character = tap.character, requestId = requestId, returnAt = rewardAt }
+				if cinematic[player] then
+					pendingReveals[player] = { requestId = requestId, key = key }
+				end
 			end
 			castRemote:FireClient(player, "CatchReady", player, { requestId = requestId, catch = key, isNew = isNew })
 		elseif key then
 			if player.Character and player.Character ~= tap.character then
-				Notifications.Send(player, "Notice", RESPAWN_NOTICE)
+				Notifications.Send(player, "RecoveredCatch", RESPAWN_NOTICE)
 			else
 				respawnNotices[player] = true
 			end
@@ -500,7 +552,8 @@ function Local.OnCastRequest(player: Player, action: unknown, data: unknown)
 			return
 		end
 		local meter = meterSessions[player]
-		if not meter or meter.id ~= data then
+		local meterId = if typeof(data) == "table" then data.id else data
+		if not meter or meter.id ~= meterId then
 			return
 		end
 		local castData = Data.server[player]
@@ -531,14 +584,31 @@ function Local.OnCastRequest(player: Player, action: unknown, data: unknown)
 		local target = FishingZones.GetCastTarget(zone, stand.Position, { character }, distance)
 		local flat = Vector3.new(target.X - stand.X, 0, target.Z - stand.Z).Magnitude
 		local stage = FishingCreatures.StageAt(flat)
-		local key, traits, globalLuck = Local.RollCatch(player, stage, FishingCreatures.DepthAt(flat), lucky)
+		local secondCast = Local.OpeningCasts(castData) == 1
+		local secretChance = if secondCast then SECOND_CAST_SECRET_CHANCE else SECRET_CAST_CHANCE
+		local castStyle = nil
+		local override = if typeof(data) == "table" then data.castStyle else nil
+		if castRemote:GetAttribute("ForceSecretCasts") == true then
+			castStyle = "Secret"
+		elseif typeof(override) == "string" and #override <= 32 and Local.IsAdmin(player) then
+			castStyle = override
+		elseif math.random(secretChance) == 1 then
+			castStyle = "Secret"
+		end
+		local secretBonus = if castStyle == "Secret" then SECRET_CAST_LUCK else 0
+		local secretLuck = if secretBonus > 0 then secretBonus + (if lucky then RainbowWormsConfig.LuckRolls else 0) else nil
+		-- Only the Secret Cast and other visible boosts may appear in luck reveals.
+		local castBonus = secretBonus + (if secondCast then SECOND_CAST_LUCK else 0)
+		local key, traits, claimedLuck, globalLuck = Local.RollCatch(player, stage, FishingCreatures.DepthAt(flat), lucky, castBonus)
 		tapped[player] = {
 			at = now, character = character, zone = zone, stand = stand, target = target,
 			stage = stage, key = key, traits = traits, lucky = lucky,
+			castStyle = castStyle, secretLuck = secretLuck,
 		}
 		castRemote:FireClient(player, "MeterTapResult", player, {
 			id = meter.id, power = power,
-			globalLuck = if not lucky and globalLuck > 1 then globalLuck else nil,
+			claimedLuck = if not secretLuck then claimedLuck else nil,
+			globalLuck = if not secretLuck and not claimedLuck and globalLuck > 1 then globalLuck else nil,
 		})
 	elseif action == "Cast" then
 		if typeof(data) ~= "table" or typeof(data.id) ~= "number"
@@ -565,6 +635,7 @@ function Local.OnCastRequest(player: Player, action: unknown, data: unknown)
 		end
 		tapped[player] = nil
 		plotReturns[player] = nil
+		pendingReveals[player] = nil
 		Local.SetCasting(player, true)
 		local key, traits = tap.key, tap.traits
 		if Local.IsAdmin(player) and key then
@@ -587,13 +658,26 @@ function Local.OnCastRequest(player: Player, action: unknown, data: unknown)
 		Local.HoldRoute(player, stand.Position, target)
 		castRemote:FireClient(player, "CastAccepted", player, {
 			requestId = requestId, stand = stand, target = target, stage = tap.stage,
+			castStyle = tap.castStyle, secretLuck = tap.secretLuck,
 		})
 		local rewardAt = math.max(tap.at + FishingMeter.ResultHold, now) + MIN_CATCH_DELAY
 		Local.QueueCatch(player, tap, key, requestId, rewardAt)
+		if key then
+			CreatureDelivery.PrepareCatch(player, key)
+		end
+	elseif action == "CatchRevealed" then
+		-- The client reports timing only. The awarded catch and its rarity come from the server.
+		local pending = pendingReveals[player]
+		if pending and data == pending.requestId then
+			pendingReveals[player] = nil
+			Notifications.AnnounceCatchInChat(player, pending.key)
+		end
 	elseif action == "Reel" then
 		tapped[player] = nil
 		Local.ClearStreamFoci(player)
 	elseif action == "Done" then
+		CreatureDelivery.ClearCatch(player)
+		pendingReveals[player] = nil
 		Local.ClearStreamFoci(player)
 		Local.SetCasting(player, false)
 	elseif action == "Plant" then
@@ -645,6 +729,7 @@ function Local.Unhook(player: Player)
 	lastCooldownNotice[player] = nil
 	plotReturns[player] = nil
 	pendingAwards[player] = nil
+	pendingReveals[player] = nil
 	respawnNotices[player] = nil
 	FishingCreatures.ForgetCatches(player)
 	nextTraits[player] = nil
@@ -658,6 +743,13 @@ end
 
 function Local.Hook(player: Player)
 	player.CharacterRemoving:Connect(function(character)
+		CreatureDelivery.ClearCatch(player)
+		local awarded = plotReturns[player]
+		if cinematic[player] and awarded and awarded.character == character then
+			-- The catch was already awarded, but the player reset before returning to their plot.
+			respawnNotices[player] = true
+		end
+		pendingReveals[player] = nil
 		local tap = tapped[player]
 		tapped[player] = nil
 		local pending = pendingAwards[player]
@@ -678,7 +770,7 @@ function Local.Hook(player: Player)
 			Local.RestoreInventory(player)
 			if respawnNotices[player] then
 				respawnNotices[player] = nil
-				Notifications.Send(player, "Notice", RESPAWN_NOTICE)
+				Notifications.Send(player, "RecoveredCatch", RESPAWN_NOTICE)
 			end
 		end)
 	end)
@@ -730,6 +822,57 @@ function Local.OnSetMusicEnabled(player: Player, enabled: any)
 	data.musicEnabled(enabled)
 end
 
+-- Admin grants go directly into the admin's own inventory.
+function Local.OnAdminGrantPets(player: Player, action: unknown, creature: unknown, mutation: unknown, size: unknown)
+	if not Local.IsAdmin(player) or (action ~= "One" and action ~= "All") or not allowAdminGrant(player) then
+		return
+	end
+	local data = Data.server[player]
+	if not data then
+		Notifications.Send(player, "Error", "Your inventory is still loading.")
+		return
+	end
+
+	if action == "All" then
+		local granted = 0
+		for _, entry in CreaturesConfig.List do
+			local id = entry.Id
+			if FishingCreatures.Template(id) then
+				local count = Local.AddOwnedCreature(data, id, id)
+				Local.SyncCreatureTool(player, id, count)
+				granted += 1
+			end
+		end
+		if granted > 0 then
+			ProfileSaves.Request(player)
+			Notifications.Send(player, "Success", `Added {granted} pets to your inventory.`)
+		end
+		return
+	end
+
+	local entry = CreaturesConfig.Get(creature)
+	if not entry or not FishingCreatures.Template(entry.Id) then
+		Notifications.Send(player, "Error", "Select a pet first.")
+		return
+	end
+	local chosenMutation = if typeof(mutation) == "string" then VariantsConfig.MutationById[mutation] else nil
+	local chosenSize = if typeof(size) == "string" then VariantsConfig.SizeById[size] else nil
+	if (mutation ~= nil and not chosenMutation) or (size ~= nil and not chosenSize) then
+		return
+	end
+	local traits = CreatureVariants.Roll()
+	local base = entry.Id
+	local id = FishingCreatures.WithTraits(base, {
+		mutation = if chosenMutation then chosenMutation.Id else traits.mutation,
+		size = if chosenSize then chosenSize.Id else traits.size,
+		sizeMultiplier = if chosenSize then chosenSize.Multiplier else traits.sizeMultiplier,
+	})
+	local count = Local.AddOwnedCreature(data, id, base)
+	Local.SyncCreatureTool(player, id, count, true)
+	ProfileSaves.Request(player)
+	Notifications.Send(player, "Success", `Added {FishingCreatures.DisplayName(id)} to your inventory.`)
+end
+
 -- Power slider (Controllers/PowerSlider): the throw power casts use. 0 = full power; anything
 -- at or above the player's power is stored as 0 so it keeps up as they level.
 function Local.OnSetThrowPower(player: Player, power: any)
@@ -770,6 +913,7 @@ function Shared.OnStart()
 	end)
 
 	castRemote.OnServerEvent:Connect(Local.OnCastRequest)
+	Local.EnsureRemote("AdminGrantPets").OnServerEvent:Connect(Local.OnAdminGrantPets)
 	Local.EnsureRemote("SetMusicEnabled").OnServerEvent:Connect(Local.OnSetMusicEnabled)
 	Local.EnsureRemote("SetThrowPower").OnServerEvent:Connect(Local.OnSetThrowPower)
 

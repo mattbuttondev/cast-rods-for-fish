@@ -36,6 +36,7 @@ local MenuMovement = require(Scripts:WaitForChild("MenuMovement"))
 local MainGuiLayout = require(Scripts:WaitForChild("MainGuiLayout"))
 local CardConfirm = require(Scripts:WaitForChild("CardConfirm"))
 local FishingCreatures = require(Scripts:WaitForChild("FishingCreatures"))
+local CreatureThumbnails = require(Scripts:WaitForChild("CreatureThumbnails"))
 local Notify = require(Scripts:WaitForChild("Notify"))
 local NumberFormat = require(Scripts:WaitForChild("NumberFormat"))
 local PacksConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("ShopPacks"))
@@ -51,6 +52,7 @@ local mainGui: ScreenGui
 local shopFrame: GuiObject
 local supportFrame: GuiObject
 local current: GuiObject? = nil
+local freeItemMounted = false
 local hudHold = MainGuiLayout.NewHudHold()
 -- ScreenGui -> whether it was enabled before the menu opened.
 local heldGuis: { [ScreenGui]: boolean } = {}
@@ -123,6 +125,9 @@ function Local.Show(frame: GuiObject?)
 		if scrolling and scrolling:IsA("ScrollingFrame") then
 			scrolling.CanvasPosition = Vector2.zero
 		end
+		if frame == shopFrame then
+			Local.MountFreeItem()
+		end
 		frame.Visible = true
 	elseif wasOpen then
 		hudHold:Restore()
@@ -156,21 +161,26 @@ end
 -- PurchaseButton or ClaimButton. Pressing the card shows the ConfirmationButton first
 -- (Scripts/CardConfirm): "CLICK AGAIN TO BUY!", or "CLICK AGAIN TO CLAIM!" for a card with a
 -- ClaimButton.
--- Free card: the capybara in the icon viewport, and "$200/s" from its catalog income.
+-- Free card: the Capybara thumbnail and its catalog income.
 function Local.MountFreeItem()
+	if freeItemMounted then
+		return
+	end
 	local card = shopFrame:FindFirstChild("FreeAnimal", true)
 	if not (card and card:IsA("GuiObject")) then
 		warn("[Shop] FreeAnimal card is missing")
 		return
 	end
+	freeItemMounted = true
 	local icon = card:FindFirstChild("IconFrame")
-	local view = icon and icon:FindFirstChild("ViewportFrame")
-	if view and view:IsA("ViewportFrame") then
-		if not FishingCreatures.MountIcon(view, FREE_CREATURE) then
-			warn("[Shop] could not show the free creature in its viewport")
-		end
+	local thumbnail = if icon and icon:IsA("GuiObject")
+		then CreatureThumbnails.ReplaceViewport(icon, "ViewportFrame")
+		else nil
+	if thumbnail then
+		thumbnail.Name = "CreatureThumbnail"
+		CreatureThumbnails.Show(thumbnail, FREE_CREATURE)
 	else
-		warn("[Shop] FreeAnimal is missing its ViewportFrame")
+		warn("[Shop] FreeAnimal is missing its creature preview")
 	end
 	local income = card:FindFirstChild("Income")
 	if income and income:IsA("TextLabel") then
@@ -252,8 +262,13 @@ function Local.FinishClaim()
 		if not humanoid or humanoid.Health <= 0 then
 			return
 		end
-		if character:FindFirstChildOfClass("Tool") ~= tool then
-			humanoid:EquipTool(tool)
+		local held = character:FindFirstChildOfClass("Tool")
+		if held ~= tool then
+			if held and not held:HasTag("CatchTool") then
+				humanoid:UnequipTools()
+			end
+			local remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("SetHeldCreature") :: RemoteEvent
+			remote:FireServer(character, tool, true)
 		end
 	end)
 end
@@ -501,7 +516,6 @@ function Shared.OnStart()
 	connect(toSupport, supportFrame)
 	connect(toShop, shopFrame)
 
-	Local.MountFreeItem()
 	local claimRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("ClaimFreeAnimal") :: RemoteEvent
 	local packCards = Local.PackCards()
 	local passCards = Local.PassCards()

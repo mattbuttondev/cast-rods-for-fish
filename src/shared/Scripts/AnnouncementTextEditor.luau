@@ -6,6 +6,7 @@ function Shared.Attach(input: TextBox, preview: TextLabel, limit: number)
 	local characters = {}
 	local styles = {}
 	local emptyStyle = 0
+	local showAdminPrefix = false
 	local selectionFirst, selectionLast
 	local changed = Instance.new("BindableEvent")
 	changed.Parent = input
@@ -16,9 +17,13 @@ function Shared.Attach(input: TextBox, preview: TextLabel, limit: number)
 
 	local function refresh()
 		local text = table.concat(characters)
-		local markup, rich = RichText.Render(text, RichText.Encode(styles))
-		preview.RichText = rich
-		preview.Text = if text == "" then "Your formatted message will appear here." else markup
+		if text == "" then
+			RichText.Apply(preview, "Your formatted message will appear here.")
+		elseif showAdminPrefix then
+			RichText.Apply(preview, RichText.WithAdminPrefix(text, RichText.Encode(styles)))
+		else
+			RichText.Apply(preview, text, RichText.Encode(styles))
+		end
 		changed:Fire()
 	end
 
@@ -106,6 +111,12 @@ function Shared.Attach(input: TextBox, preview: TextLabel, limit: number)
 	updateText()
 
 	local editor = { Changed = changed.Event }
+	function editor.SetAdminBanner(enabled: boolean)
+		if showAdminPrefix ~= enabled then
+			showAdminPrefix = enabled
+			refresh()
+		end
+	end
 	function editor.HasFlag(flag: number): boolean
 		return all(function(style) return bit32.btest(style, flag) end)
 	end

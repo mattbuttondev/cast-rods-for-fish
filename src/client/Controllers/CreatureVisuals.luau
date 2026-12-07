@@ -1,139 +1,172 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local CollectionService = game:GetService("CollectionService")
+local ContentProvider = game:GetService("ContentProvider")
 
+local CreatureThumbnails = require(ReplicatedStorage.Scripts.CreatureThumbnails)
 local FishingCreatures = require(ReplicatedStorage.Scripts.FishingCreatures)
-local CreatureVariants = require(ReplicatedStorage.Scripts.CreatureVariants)
-local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
 
-local TAG = "CatchTool"
-local watchers = {}
 local Shared = {}
 
 local function watchPreview(view: Instance)
-	if view:IsA("ViewportFrame") then
+	if view:IsA("ImageLabel") then
 		local id = view:GetAttribute("CreaturePreviewId")
 		if typeof(id) == "string" then
-			FishingCreatures.WatchIcon(view, id)
+			CreatureThumbnails.Show(view, id)
 		end
 	end
 end
 
-local function buildVisual(handle: BasePart, id: string): Model?
-	local template = FishingCreatures.Template(id)
-	if not template then
-		return nil
+local function complete(model: Instance): boolean
+	if not model:IsA("Model") then
+		return false
 	end
-	local model = template:Clone()
-	model.Name = "HeldCatch"
-	FishingCreatures.ScaleToNormalSize(model, id)
-	CreatureVariants.ApplyLook(model, id, true)
-	FishingCreatures.FitToHold(model)
-	model:PivotTo(handle.CFrame * FishingCreatures.HoldPivot(model, id))
-
-	for _, part in model:GetDescendants() do
-		if part:IsA("BasePart") then
-			part.Anchored = false
-			part.CanCollide = false
-			part.CanQuery = false
-			part.CanTouch = false
-			part.Massless = true
-			local weld = Instance.new("WeldConstraint")
-			weld.Part0 = handle
-			weld.Part1 = part
-			weld.Parent = part
-		elseif part:IsA("BaseScript") then
-			part:Destroy()
-		end
-	end
-	return model
+	local count = model:GetAttribute("HeldGeometryCount")
+	return typeof(count) == "number" and #model:GetDescendants() >= count
 end
 
-local function watchTool(tool: Instance)
-	if not tool:IsA("Tool") or watchers[tool] then
+local function watchCache(cache: Instance)
+	if cache.Name ~= FishingCreatures.HeldCacheName then
 		return
 	end
-	local visual: Model?
-	local shownHandle: BasePart?
-	local queued = false
-	local connections = {}
+	local function preload(model: Instance)
+		task.spawn(function()
+			local deadline = os.clock() + 4
+			while model.Parent == cache and not complete(model) and os.clock() < deadline do
+				task.wait(0.1)
+			end
+			if model.Parent == cache and complete(model) then
+				ContentProvider:PreloadAsync({ model })
+			end
+		end)
+	end
+	cache.ChildAdded:Connect(preload)
+	for _, model in cache:GetChildren() do
+		preload(model)
+	end
+end
 
-	local function clear()
-		if visual then
-			visual:Destroy()
-			visual = nil
-			shownHandle = nil
+local function watchHeldAppearance(tool: Tool): () -> ()
+	local preview: Model?
+
+	local function clearPreview()
+		if preview then
+			preview:Destroy()
+			preview = nil
 		end
 	end
 
-	local function refresh()
-		queued = false
-		local character = tool.Parent
+	local function refresh(child: Instance?)
+		if child and child.Name ~= "Handle" and child.Name ~= "HeldCatch" then
+			return
+		end
+		local live = tool:FindFirstChild("HeldCatch")
+		if live and complete(live) then
+			clearPreview()
+			return
+		end
+		if preview or tool.Parent ~= player.Character then
+			return
+		end
+		local cache = playerGui:FindFirstChild(FishingCreatures.HeldCacheName)
+		local key = tool:GetAttribute("CreatureId")
+		local warm = cache and typeof(key) == "string" and cache:FindFirstChild(key)
 		local handle = tool:FindFirstChild("Handle")
-		local id = tool:GetAttribute("CreatureId")
-		if not (character and character:IsA("Model") and Players:GetPlayerFromCharacter(character)
-			and character:IsDescendantOf(workspace) and handle and handle:IsA("BasePart") and typeof(id) == "string") then
-			clear()
-			return
-		end
-		if visual and shownHandle == handle and visual:GetAttribute("CreatureId") == id then
-			return
-		end
-		clear()
-		visual = buildVisual(handle, id)
-		if visual then
-			shownHandle = handle
-			visual:SetAttribute("CreatureId", id)
-			visual.Parent = tool
+		if warm and warm:IsA("Model") and complete(warm) and handle and handle:IsA("BasePart") then
+			preview = warm:Clone()
+			preview.Name = "HeldCatchPreview"
+			FishingCreatures.AttachHeldModel(preview, handle)
+			preview.Parent = tool
 		end
 	end
 
-	local function schedule()
-		if not queued then
-			queued = true
-			task.defer(function()
-				if watchers[tool] then
-					refresh()
-				end
-			end)
+	local added = tool.ChildAdded:Connect(refresh)
+	local descendantAdded = tool.DescendantAdded:Connect(function(descendant)
+		if preview and descendant:IsA("BasePart") then
+			local live = tool:FindFirstChild("HeldCatch")
+			if live and descendant:IsDescendantOf(live) and complete(live) then
+				clearPreview()
+			end
 		end
-	end
+	end)
+	refresh()
 
-	watchers[tool] = function()
-		watchers[tool] = nil
-		for _, connection in connections do
+	return function()
+		added:Disconnect()
+		descendantAdded:Disconnect()
+		clearPreview()
+	end
+end
+
+local function watchEquippedCreature(remote: RemoteEvent)
+	local characterConnections: { RBXScriptConnection } = {}
+	local clearHeldAppearance: (() -> ())?
+
+	local function watchCharacter(character: Model)
+		if clearHeldAppearance then
+			clearHeldAppearance()
+			clearHeldAppearance = nil
+		end
+		for _, connection in characterConnections do
 			connection:Disconnect()
 		end
-		clear()
-	end
-	connections[1] = tool.AncestryChanged:Connect(schedule)
-	connections[2] = tool:GetAttributeChangedSignal("CreatureId"):Connect(schedule)
-	local function handleChanged(child: Instance)
-		if child.Name == "Handle" then
-			schedule()
+		table.clear(characterConnections)
+
+		local lastHeld: Tool?
+		local queued = false
+		local function sync()
+			queued = false
+			if player.Character ~= character then
+				return
+			end
+			local held = character:FindFirstChildOfClass("Tool")
+			local creature = if held and held:HasTag("CatchTool") then held else nil
+			if creature == lastHeld then
+				return
+			end
+			local previous = lastHeld
+			lastHeld = creature
+			if clearHeldAppearance then
+				clearHeldAppearance()
+			end
+			clearHeldAppearance = if creature then watchHeldAppearance(creature) else nil
+			-- Fishing and training can put away a catch locally. The server ignores
+			-- this request if that exact tool has already been put away there.
+			if previous and not creature then
+				remote:FireServer(character, previous, false)
+			end
 		end
+
+		local function toolChanged(child: Instance)
+			if child:IsA("Tool") and not queued then
+				queued = true
+				task.defer(sync)
+			end
+		end
+
+		table.insert(characterConnections, character.ChildAdded:Connect(toolChanged))
+		table.insert(characterConnections, character.ChildRemoved:Connect(toolChanged))
+		sync()
 	end
-	connections[3] = tool.ChildAdded:Connect(handleChanged)
-	connections[4] = tool.ChildRemoved:Connect(handleChanged)
-	schedule()
+
+	player.CharacterAdded:Connect(watchCharacter)
+	if player.Character then
+		watchCharacter(player.Character)
+	end
 end
 
 function Shared.OnStart()
+	playerGui.ChildAdded:Connect(watchCache)
+	for _, child in playerGui:GetChildren() do
+		watchCache(child)
+	end
 	playerGui.DescendantAdded:Connect(watchPreview)
 	for _, instance in playerGui:GetDescendants() do
 		watchPreview(instance)
 	end
-
-	CollectionService:GetInstanceAddedSignal(TAG):Connect(watchTool)
-	CollectionService:GetInstanceRemovedSignal(TAG):Connect(function(tool)
-		local stop = watchers[tool]
-		if stop then
-			stop()
-		end
-	end)
-	for _, tool in CollectionService:GetTagged(TAG) do
-		watchTool(tool)
-	end
+	local remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("SetHeldCreature") :: RemoteEvent
+	watchEquippedCreature(remote)
 end
 
 return Shared

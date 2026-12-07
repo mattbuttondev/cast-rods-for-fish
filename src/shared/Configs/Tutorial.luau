@@ -25,6 +25,7 @@
 
 return {
 	Complete = 1000,
+	SpawnPoseAttribute = "TutorialSpawnPose",
 
 	Steps = {
 		FirstCatch = 1,

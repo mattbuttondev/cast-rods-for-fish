@@ -31,8 +31,8 @@
 
 	Plot, Zone, and Bait announcements are skipped during the tutorial.
 
-	Nothing pops up during a cast (Scripts/CastGate: power meter up, throw, catch cinematic).
-	Messages and announcements raised then are held and shown, in order, once the cast is over
+	Admin messages and the countdown move below the zone title while the bobber is in flight.
+	Both are hidden during the catch reveal. Other notifications wait until the cast is over
 	(announcements with their full duration; a newer one of the same kind replaces a held one).
 	Announce still returns a close function straight away: calling it before the banner shows
 	drops it.
@@ -41,6 +41,7 @@
 local Shared = {}
 
 local Players = game:GetService("Players")
+local TextService = game:GetService("TextService")
 local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AnnouncementConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Announcements"))
@@ -50,10 +51,13 @@ local TutorialGate = require(script.Parent:WaitForChild("TutorialGate"))
 local MainGuiLayout = require(script.Parent:WaitForChild("MainGuiLayout"))
 local UiSounds = require(script.Parent:WaitForChild("UiSounds"))
 local AnnouncementRichText = require(script.Parent:WaitForChild("AnnouncementRichText"))
+local Countdown = require(script.Parent:WaitForChild("Countdown"))
 
 local MESSAGES_GUI = "MessagesGui" -- the banners' own ScreenGui ...
 local MESSAGES_HOLDER = "MessageFrame" -- ... and the frame in it (older places: MainGui.MessageFrame)
-local TEMPLATES = { Success = "SuccessMessage", Error = "ErrorMessage", Notice = "NoticeMessage", Generic = "GenericMessage" }
+-- Banners draw over every other GUI (menus ~7, MoneyFly 50, Tutorial 100, hotbar 120).
+local MESSAGES_DISPLAY_ORDER = 200
+local TEMPLATES = { Success = "SuccessMessage", Error = "ErrorMessage", Notice = "NoticeMessage", RecoveredCatch = "NoticeMessage", Generic = "GenericMessage", AdminMessage = "AdminMessage" }
 local ANNOUNCEMENTS = { "NewBaitAnnouncement", "NewZoneAnnouncement", "NewPlotAnnouncement", "OfflineEarningsReminder" }
 local ADMIN_ANNOUNCEMENTS = {
 	LuckBoostAnnouncement = true,
@@ -76,7 +80,16 @@ for _, tier in AnnouncementConfig.LuckyCatchTiers do
 	TUTORIAL_HIDDEN_ANNOUNCEMENTS[tier.Template] = true
 end
 -- Scripts/UiSounds sound per announcement (default "Announce").
-local ANNOUNCE_SOUNDS = { OfflineEarningsReminder = "Reminder" }
+local ANNOUNCE_SOUNDS = {
+	OfflineEarningsReminder = "Reminder",
+	LuckBoostAnnouncement = "LuckBoost",
+	CashBoostAnnouncement = "CashBoost",
+	CashBoostAnnouncment = "CashBoost",
+	PowerBoostAnnouncement = "PowerBoost",
+	RainbowWormGiftAnnouncement = "WormGift",
+}
+local COUNTDOWN_ORDER = -4e6
+local ADMIN_MESSAGE_ORDER = -3e6 -- Below the countdown and above other messages.
 local ANNOUNCE_ORDER = -1e6 -- LayoutOrder base: above every ordinary message
 local SHOW_TIME = 2.6 -- seconds a message stays before shrinking away
 local NOTICE_TIME = 5 -- notices are longer to read
@@ -98,8 +111,10 @@ type Shown = { slot: GuiObject, banner: GuiObject, text: string, kind: string, t
 
 local templates: { [string]: GuiObject } = {}
 local holder: GuiObject? = nil
+local castNoticeHolder: Frame? = nil
+local castNotices: { [GuiObject]: boolean } = {}
 local shown: { Shown } = {}
-type AnnouncementOptions = { animated: boolean, speed: string?, displayTime: number?, styles: string? }
+type AnnouncementOptions = { animated: boolean, speed: string?, displayTime: number?, styles: string?, senderId: number? }
 local queue: { { kind: string, text: string, sound: string?, announcement: AnnouncementOptions? } } = {}
 local order = 0
 local announceTemplates: { [string]: GuiObject } = {}
@@ -112,14 +127,85 @@ type Held =
 	| { kind: "Announce", name: string, duration: number, configure: any, dropped: boolean, close: (() -> ())? }
 local held: { Held } = {}
 local heldAnnounce: { [string]: any } = {} -- name -> its held entry
+local release: () -> ()
+
+local function noticePhase(): string?
+	local player = Players.LocalPlayer
+	return player and player:GetAttribute("FishingNoticePhase")
+end
+
+local function placeCastNotice(banner: GuiObject)
+	local phase = noticePhase()
+	banner.Visible = phase ~= "Reveal"
+	banner.Parent = if phase == "Cast" and castNoticeHolder then castNoticeHolder else holder
+end
+
+local function trackCastNotice(banner: GuiObject)
+	castNotices[banner] = true
+	banner.Destroying:Once(function()
+		castNotices[banner] = nil
+	end)
+	placeCastNotice(banner)
+end
+
+local function bindCastNoticeLayout(player: Player, frame: GuiObject)
+	if castNoticeHolder then
+		castNoticeHolder:Destroy()
+		castNoticeHolder = nil
+	end
+
+	local gui = frame:FindFirstAncestorWhichIsA("ScreenGui")
+	local fishingGui = player.PlayerGui:FindFirstChild("FishingGui")
+	local castHud = fishingGui and fishingGui:FindFirstChild("CastHud")
+	local zoneTitle = castHud and castHud:FindFirstChild("StageCard")
+	local list = frame:FindFirstChildOfClass("UIListLayout")
+	if gui and zoneTitle and zoneTitle:IsA("GuiObject") and list then
+		local dock = Instance.new("Frame")
+		dock.Name = "CastNotices"
+		dock.BackgroundTransparency = 1
+		dock.AnchorPoint = Vector2.new(0.5, 0)
+		dock.Size = frame.Size
+		list:Clone().Parent = dock
+		dock.Parent = gui
+		castNoticeHolder = dock
+
+		local function align()
+			local bottom = zoneTitle.AbsolutePosition + zoneTitle.AbsoluteSize * Vector2.new(0.5, 1)
+			local position = bottom - gui.AbsolutePosition
+			dock.Position = UDim2.fromOffset(position.X, position.Y + 8)
+		end
+		local positionChanged = zoneTitle:GetPropertyChangedSignal("AbsolutePosition"):Connect(align)
+		local sizeChanged = zoneTitle:GetPropertyChangedSignal("AbsoluteSize"):Connect(align)
+		local insetChanged = gui:GetPropertyChangedSignal("AbsolutePosition"):Connect(align)
+		dock.Destroying:Once(function()
+			positionChanged:Disconnect()
+			sizeChanged:Disconnect()
+			insetChanged:Disconnect()
+		end)
+		align()
+	end
+
+	local phaseChanged = player:GetAttributeChangedSignal("FishingNoticePhase"):Connect(function()
+		for banner in castNotices do
+			placeCastNotice(banner)
+		end
+	end)
+	frame.Destroying:Once(function()
+		phaseChanged:Disconnect()
+		if holder == frame and castNoticeHolder then
+			castNoticeHolder:Destroy()
+			castNoticeHolder = nil
+		end
+	end)
+end
 
 -- Finds MessageFrame and takes its banners as templates (authored hidden; kept hidden). Runs again after
 -- MainGui is rebuilt.
 function Shared.Init(): boolean
-	if holder and holder.Parent then
+	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	if holder and playerGui and holder:IsDescendantOf(playerGui) then
 		return true
 	end
-	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
 	-- The banners now live in their own ScreenGui (MessagesGui.MessageFrame); older places kept
 	-- them in MainGui.MessageFrame.
 	local messagesGui = playerGui and playerGui:FindFirstChild(MESSAGES_GUI)
@@ -130,6 +216,21 @@ function Shared.Init(): boolean
 		return false
 	end
 	holder = frame
+	bindCastNoticeLayout(Players.LocalPlayer, frame)
+	if messagesGui and messagesGui:IsA("ScreenGui") and messagesGui.DisplayOrder < MESSAGES_DISPLAY_ORDER then
+		messagesGui.DisplayOrder = MESSAGES_DISPLAY_ORDER
+	end
+	-- A respawn can replace the old GUI just after the recovery notice arrives.
+	for _, entry in shown do
+		if entry.kind == "RecoveredCatch" then
+			table.insert(held, { kind = "Message", messageKind = entry.kind, text = entry.text })
+		end
+	end
+	for _, entry in queue do
+		if entry.kind == "RecoveredCatch" then
+			table.insert(held, { kind = "Message", messageKind = entry.kind, text = entry.text })
+		end
+	end
 	table.clear(templates)
 	table.clear(shown)
 	table.clear(queue)
@@ -148,6 +249,9 @@ function Shared.Init(): boolean
 			template.Visible = false
 			announceTemplates[name] = template
 		end
+	end
+	if #held > 0 then
+		task.defer(release)
 	end
 	return true
 end
@@ -210,14 +314,14 @@ local function remove(entry: Shown)
 	-- A slot is free: the next queued message takes it.
 	local nextUp = table.remove(queue, 1)
 	if nextUp then
-		display(nextUp.kind, nextUp.text, nextUp.sound, nextUp.announcement)
+		Shared.Show(nextUp.kind, nextUp.text, nextUp.sound, nextUp.announcement)
 	end
 end
 
 local function schedule(entry: Shown)
 	entry.token += 1
 	local token = entry.token
-	task.delay(entry.duration or (if entry.kind == "Notice" then NOTICE_TIME else SHOW_TIME), function()
+	task.delay(entry.duration or (if entry.kind == "Notice" or entry.kind == "RecoveredCatch" then NOTICE_TIME else SHOW_TIME), function()
 		if entry.token == token and entry.slot.Parent then
 			remove(entry)
 		end
@@ -230,8 +334,14 @@ local function expandIn(banner: GuiObject)
 	TweenService:Create(scale, EXPAND_IN, { Scale = 1 }):Play()
 end
 
+local function isAdminMessage(kind: string, announcement: AnnouncementOptions?): boolean
+	return kind == "AdminMessage" or (kind == "Generic" and announcement ~= nil)
+end
+
 function Shared.Show(kind: string, text: string, sound: string?, announcement: AnnouncementOptions?)
-	if CastGate.IsCasting() then
+	local admin = isAdminMessage(kind, announcement)
+	if (admin and noticePhase() == "Reveal") or (not admin and CastGate.IsCasting())
+		or (kind == "RecoveredCatch" and not Shared.Init()) then
 		table.insert(held, { kind = "Message", messageKind = kind, text = text, sound = sound, announcement = announcement })
 		return
 	end
@@ -250,24 +360,102 @@ function Shared.Show(kind: string, text: string, sound: string?, announcement: A
 	display(kind, text, sound, announcement)
 end
 
+local function fitAdminBanner(banner: GuiObject, message: TextLabel, container: GuiObject, senderId: number?)
+	local aspect = banner:FindFirstChildOfClass("UIAspectRatioConstraint")
+	local thumbnail = banner:FindFirstChild("ThumbnailFrame", true)
+	local endCap = message.Parent:FindFirstChild("Frame")
+	local padding = message:FindFirstChildOfClass("UIPadding")
+	if not (aspect and thumbnail and thumbnail:IsA("GuiObject") and endCap and endCap:IsA("GuiObject") and padding) then
+		return
+	end
+
+	local aspectRatio = aspect.AspectRatio
+	local thumbnailAspect = thumbnail:FindFirstChildOfClass("UIAspectRatioConstraint")
+	local endCapAspect = endCap:FindFirstChildOfClass("UIAspectRatioConstraint")
+	local thumbnailRatio = if thumbnailAspect then thumbnailAspect.AspectRatio else 0
+	local endCapRatio = if endCapAspect then endCapAspect.AspectRatio else 0
+	local scaleScript = message:FindFirstChild("ScaleTextToRow")
+	if scaleScript and scaleScript:IsA("LocalScript") then
+		scaleScript.Enabled = false
+	end
+	aspect:Destroy()
+
+	local params = Instance.new("GetTextBoundsParams")
+	params.Text = message.Text
+	params.Font = message.FontFace
+	params.RichText = message.RichText
+	local revision = 0
+	local function update()
+		local width = container.AbsoluteSize.X
+		if width < 1 or not banner.Parent then
+			return
+		end
+		revision += 1
+		local current = revision
+		local lineHeight = math.max(1, math.round(width / aspectRatio))
+		local textSize = math.max(1, math.round(37 * width / aspectRatio / 60))
+		local thumbnailWidth = math.round(lineHeight * thumbnailRatio)
+		local endCapWidth = math.round(lineHeight * endCapRatio)
+		local maxTextWidth = math.max(1, math.floor(width - thumbnailWidth - endCapWidth - 4))
+
+		params.Size = textSize
+		params.Width = 0
+		local bounds = TextService:GetTextBoundsAsync(params)
+		if revision ~= current or not banner.Parent then
+			return
+		end
+		local wrapped = bounds.X > maxTextWidth
+		if wrapped then
+			params.Width = maxTextWidth
+			bounds = TextService:GetTextBoundsAsync(params)
+			if revision ~= current or not banner.Parent then
+				return
+			end
+		end
+		local verticalSpace = 1 - padding.PaddingTop.Scale - padding.PaddingBottom.Scale
+		local height = math.max(lineHeight, math.ceil((bounds.Y + 2) / verticalSpace))
+		thumbnail.Size = UDim2.fromOffset(thumbnailWidth, lineHeight)
+		endCap.Size = UDim2.fromOffset(endCapWidth, lineHeight)
+		banner.Size = UDim2.new(banner.Size.X, UDim.new(0, height))
+		message.TextSize = textSize
+		message.TextWrapped = wrapped
+		message.AutomaticSize = if wrapped then Enum.AutomaticSize.None else Enum.AutomaticSize.X
+		message.Size = UDim2.new(0, if wrapped then maxTextWidth else 0, 1, 0)
+	end
+	local connection = container:GetPropertyChangedSignal("AbsoluteSize"):Connect(update)
+	banner.Destroying:Once(function()
+		connection:Disconnect()
+		params:Destroy()
+	end)
+	task.defer(update)
+
+	local portrait = thumbnail:FindFirstChild("AdminHeadshot", true)
+	if senderId and portrait and portrait:IsA("ImageLabel") then
+		task.defer(function()
+			local ok, image, ready = pcall(Players.GetUserThumbnailAsync, Players, senderId,
+				Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+			if ok and ready and banner.Parent then
+				portrait.Image = image
+			end
+		end)
+	end
+end
+
 display = function(kind: string, text: string, sound: string?, announcement: AnnouncementOptions?)
 	local template = templates[kind]
 	if not (template and holder and holder.Parent) then
 		return
 	end
 	order += 1
-	if kind == "Generic" then
-		-- GenericMessage is already a wrapped, auto-height frame that fits the list directly.
+	if kind == "Generic" or kind == "AdminMessage" then
 		local banner = template:Clone()
-		local message = banner:FindFirstChild("Message")
+		local message = banner:FindFirstChild("Message", kind == "AdminMessage")
 		if not (message and message:IsA("TextLabel")) then
 			banner:Destroy()
 			return
 		end
 		message.AutoLocalize = false
-		local markup, rich = AnnouncementRichText.Render(text, announcement and announcement.styles)
-		message.RichText = rich
-		message.Text = markup
+		AnnouncementRichText.Apply(message, text, announcement and announcement.styles)
 		local animated = announcement ~= nil and announcement.animated
 		local selectedTime = announcement and announcement.displayTime
 		local displayTime = if selectedTime and table.find(AnnouncementConfig.DisplayTimes, selectedTime)
@@ -275,18 +463,21 @@ display = function(kind: string, text: string, sound: string?, announcement: Ann
 		local typingTime = 0
 		local graphemes = 0
 		if animated then
-			for _ in utf8.graphemes(text) do
-				graphemes += 1
-			end
-			local speed = (announcement and announcement.speed) or AnnouncementConfig.DefaultSpeed
-			local multiplier = AnnouncementConfig.SpeedMultiplier[speed] or 1
-			typingTime = math.clamp(graphemes * 0.025, 0.25, 3) / multiplier
+			typingTime, graphemes = AnnouncementConfig.TypewriterTiming(text, announcement and announcement.speed)
 		end
 		message.MaxVisibleGraphemes = if animated then 0 else -1
-		banner.Name = "GenericMessageShown"
-		banner.LayoutOrder = ANNOUNCE_ORDER + order
+		banner.Name = template.Name .. "Shown"
+		local baseOrder = if kind == "AdminMessage" then ADMIN_MESSAGE_ORDER else ANNOUNCE_ORDER
+		banner.LayoutOrder = baseOrder - order -- Newest first within each banner style.
 		banner.Visible = true
-		banner.Parent = holder
+		if kind == "AdminMessage" then
+			fitAdminBanner(banner, message, holder, announcement and announcement.senderId)
+		end
+		if isAdminMessage(kind, announcement) then
+			trackCastNotice(banner)
+		else
+			banner.Parent = holder
+		end
 		if animated then
 			TweenService:Create(message, TweenInfo.new(typingTime, Enum.EasingStyle.Linear), {
 				MaxVisibleGraphemes = graphemes,
@@ -435,8 +626,8 @@ function Shared.Announce(name: string, duration: number, configure: ((GuiObject,
 end
 
 -- The cast is over: show what was held (announcements first, as they always sit on top).
-local function release()
-	if CastGate.IsCasting() then
+release = function()
+	if #held == 0 or CastGate.IsCasting() or not Shared.Init() then
 		return
 	end
 	local entries = table.clone(held)
@@ -583,6 +774,63 @@ announceNow = function(name: string, duration: number, configure: ((GuiObject, (
 	end
 	task.delay(duration, close)
 	return close
+end
+
+local countdownBanner: GuiObject? = nil
+
+function Shared.SetCountdown(state: Countdown.Snapshot?)
+	if countdownBanner then
+		countdownBanner:Destroy()
+		countdownBanner = nil
+	end
+	if not state or Countdown.SecondsLeft(state.endsAt) == 0 or not Shared.Init() or not holder or not templates.Generic then
+		return
+	end
+
+	local banner = templates.Generic:Clone()
+	local message = banner:FindFirstChild("Message")
+	if not (message and message:IsA("TextLabel")) then
+		banner:Destroy()
+		return
+	end
+
+	local separator = "  •  "
+	local messageCodes = string.rep(AnnouncementRichText.ColorSymbol(state.messageColor), utf8.len(state.text) or 0)
+	local separatorCodes = string.rep("0", utf8.len(separator) or 0)
+	local timerCode = AnnouncementRichText.ColorSymbol(state.timerColor)
+	local rainbowStart = os.clock()
+
+	message.AutoLocalize = false
+	message.MaxVisibleGraphemes = -1
+	banner.Name = "CountdownPinned"
+	banner.LayoutOrder = COUNTDOWN_ORDER
+	banner.Visible = true
+	countdownBanner = banner
+
+	local function updateText(remaining: number)
+		local time = Countdown.Format(remaining)
+		local styles = messageCodes .. separatorCodes .. string.rep(timerCode, #time)
+		AnnouncementRichText.Apply(message, state.text .. separator .. time, styles, rainbowStart)
+	end
+
+	local displayed = Countdown.SecondsLeft(state.endsAt)
+	updateText(displayed)
+	trackCastNotice(banner)
+	task.spawn(function()
+		while countdownBanner == banner and banner.Parent do
+			local remaining = Countdown.SecondsLeft(state.endsAt)
+			if remaining == 0 then
+				countdownBanner = nil
+				banner:Destroy()
+				break
+			end
+			if remaining ~= displayed then
+				displayed = remaining
+				updateText(remaining)
+			end
+			task.wait(math.clamp(state.endsAt - workspace:GetServerTimeNow() - (remaining - 1), 0.03, 1))
+		end
+	end)
 end
 
 function Shared.Success(text: string, sound: string?)

@@ -23,6 +23,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Gamepasses"))
 local Leveling = require(script.Parent:WaitForChild("Leveling"))
 local Notifications = require(script.Parent:WaitForChild("Notifications"))
+local PurchaseAnnouncements = require(script.Parent:WaitForChild("PurchaseAnnouncements"))
 
 -- player -> pass key -> true
 local owned: { [Player]: { [string]: boolean } } = {}
@@ -106,6 +107,10 @@ function Shared.OnStart()
 			if pass.PassId ~= 0 and pass.PassId == passId then
 				Local.Grant(player, key)
 				Notifications.Send(player, "Success", "Pass unlocked!", "None")
+				PurchaseAnnouncements.Broadcast(
+					`pass:{player.UserId}:{passId}`, player.Name, passId, Enum.InfoType.GamePass
+				)
+				break
 			end
 		end
 	end)

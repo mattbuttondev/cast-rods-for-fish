@@ -25,12 +25,14 @@
 local Local = {}
 local Shared = {}
 
+local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 
 local FishingCreatures = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("FishingCreatures"))
+local PlotsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Plots"))
 
 local TAU = math.pi * 2
 local V = Vector3.new
@@ -54,12 +56,13 @@ local FAR_POSE_INTERVAL = 1 / 12
 local VISIBILITY_INTERVAL = 0.2
 local FAR = 220 -- pets further than this hold still
 local SCAN_EVERY = 0.75
+
+local PLACED_PET_TAG = "PlacedPlotPet"
 local LABEL_GAP = 1.2 -- studs between the top of the pet and its label anchor
 local LABEL_FOLLOW = 10 -- how quickly the label anchor catches up (per second)
 local TEMPO_SIZE = 6 -- animals bigger than this (studs) sway and breathe slower...
 local TEMPO_EXPONENT = 0.4 -- ...by (TEMPO_SIZE / size) ^ this...
 local TEMPO_MIN = 0.45 -- ...down to this fraction of the normal pace
-local MIN_ROAM = 0.25 -- pets too big for their plot still roam this fraction of it
 
 type Pet = {
 	model: Model,
@@ -94,6 +97,8 @@ type Pet = {
 }
 
 local pets: { [Model]: Pet } = {}
+local warmingModel: Model? = nil
+local nextScan = 0
 local anchors: { [Model]: Attachment } = {}
 local plotsFolder: Folder? = nil
 
@@ -163,24 +168,13 @@ function Local.Extents(creature, upright: CFrame): (Vector3, Vector3)
 	return lo, hi
 end
 
--- The wander area: the inner part of the plot's fence (same area pets can be placed in).
-function Local.Bounds(plot: Model): (CFrame, Vector3)
-	local fence = plot:FindFirstChild("StudFence")
-	if fence and fence:IsA("Model") then
-		local cf, size = fence:GetBoundingBox()
-		return cf, V(size.X * 0.72, size.Y, size.Z * 0.72) * 0.5
-	end
-	return plot:GetPivot(), V(12, 4, 12)
-end
-
+-- Keep each animal's body inside the fence as it turns. Oversized animals can
+-- still move along whichever axis has room.
 function Local.Clamp(pet: Pet, point: Vector3): Vector3
-	local cf, half = Local.Bounds(pet.plot)
+	local cf, size = PlotsConfig.PlacementFrame(pet.plot)
 	local p = cf:PointToObjectSpace(point)
-	-- Pets too big for the wander area still roam MIN_ROAM of it, but never so far that their
-	-- body (radius / 0.8) crosses the fence (half / 0.72).
-	local body = pet.radius / 0.8
-	local rx = math.max(half.X - pet.radius, math.max(math.min(half.X * MIN_ROAM, half.X / 0.72 - body), 0))
-	local rz = math.max(half.Z - pet.radius, math.max(math.min(half.Z * MIN_ROAM, half.Z / 0.72 - body), 0))
+	local rx = math.max(size.X * 0.5 - pet.radius, 0)
+	local rz = math.max(size.Z * 0.5 - pet.radius, 0)
 	local clamped = cf:PointToWorldSpace(V(math.clamp(p.X, -rx, rx), p.Y, math.clamp(p.Z, -rz, rz)))
 	return V(clamped.X, pet.groundY, clamped.Z)
 end
@@ -248,7 +242,7 @@ function Local.Add(model: Model, plot: Model)
 		yawVel = 0,
 		groundY = groundY,
 		lift = -lo.Y,
-		radius = math.max(hi.X - lo.X, hi.Z - lo.Z) * 0.5 * 0.8,
+		radius = math.max(hi.X - lo.X, hi.Z - lo.Z) * 0.5,
 		labelOffset = V(0, hi.Y + LABEL_GAP, 0),
 		sizeScale = math.clamp(length / 4, 0.8, 1.5),
 		speed = 0,
@@ -271,6 +265,128 @@ function Local.Add(model: Model, plot: Model)
 	pets[model] = pet
 end
 
+local function unionsAreReady(unions: { PartOperation }): boolean
+	for _, union in unions do
+		local expected = union:GetAttribute("PlotPetMeshSize")
+		-- MeshSize is computed from local geometry. Size itself arrives with the instance.
+		if typeof(expected) ~= "Vector3" or expected.Magnitude == 0
+			or (union.MeshSize - expected).Magnitude > math.max(0.0001, expected.Magnitude * 0.0001) then
+			return false
+		end
+	end
+	return true
+end
+
+local function prepareUnionDraws(unions: { PartOperation }, playerGui: PlayerGui)
+	-- Keep one small render target alive through two frames to prime union draws.
+	-- Only one pixel of its faint image intersects the edge of the screen.
+	local screen = Instance.new("ScreenGui")
+	screen.Name = "PlotPetGeometryWarmup"
+	screen.ScreenInsets = Enum.ScreenInsets.None
+	screen.ClipToDeviceSafeArea = false
+	screen.DisplayOrder = -100
+	local viewport = Instance.new("ViewportFrame")
+	viewport.Size = UDim2.fromOffset(128, 128)
+	viewport.Position = UDim2.new(1, -1, 1, -1)
+	viewport.BackgroundTransparency = 1
+	viewport.ImageTransparency = 0.98
+	viewport.Parent = screen
+
+	local columns = math.ceil(math.sqrt(#unions))
+	local center = (columns - 1) / 2
+	local camera = Instance.new("Camera")
+	camera.FieldOfView = 40
+	camera.CFrame = CFrame.new(0, 0, columns * 1.7 + 2)
+	camera.Parent = viewport
+	viewport.CurrentCamera = camera
+
+	for index, union in unions do
+		local copy = union:Clone()
+		if not copy then
+			continue
+		end
+		copy:ClearAllChildren()
+		copy.Size = copy.Size * (0.8 / math.max(copy.Size.X, copy.Size.Y, copy.Size.Z))
+		local x = (index - 1) % columns
+		local y = math.floor((index - 1) / columns)
+		copy.CFrame = CFrame.new(x - center, center - y, 0) * CFrame.Angles(0.3, 0.4, 0)
+		copy.Transparency = 0
+		copy.Anchored = true
+		copy.Parent = viewport
+	end
+	screen.Parent = playerGui
+	RunService.PreRender:Wait()
+	RunService.PreRender:Wait()
+	RunService.PreRender:Wait()
+	screen:Destroy()
+end
+
+function Local.TryAdd(model: Model, plot: Model)
+	if pets[model] or warmingModel then
+		return
+	end
+	local expected = model:GetAttribute("PlotPetDescendantCount")
+	if typeof(expected) ~= "number" then
+		Local.Add(model, plot)
+		return
+	end
+
+	local descendants = model:GetDescendants()
+	if #descendants < expected then
+		return
+	end
+	local unions: { PartOperation } = {}
+	for _, descendant in descendants do
+		if descendant:IsA("PartOperation") then
+			table.insert(unions, descendant)
+		end
+	end
+
+	local function reveal()
+		local folder = model.Parent
+		if not folder or folder.Parent ~= plot or not model:IsDescendantOf(Workspace) then
+			return
+		end
+		for _, descendant in descendants do
+			if not descendant:IsDescendantOf(model) then
+				return
+			end
+		end
+		if not unionsAreReady(unions) then
+			return
+		end
+		for _, descendant in descendants do
+			if descendant:IsA("BasePart") then
+				descendant.Transparency = descendant:GetAttribute("PlotPetTransparency") or 0
+			end
+		end
+		-- Wrap reads the authored transparency for animated creature effects.
+		Local.Add(model, plot)
+		model:SetAttribute("PlotPetReady", true)
+	end
+
+	if #unions == 0 then
+		reveal()
+		return
+	end
+	if not unionsAreReady(unions) then
+		return
+	end
+	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	if not playerGui then
+		return
+	end
+	warmingModel = model
+	task.defer(function()
+		prepareUnionDraws(unions, playerGui)
+		warmingModel = nil
+		if CollectionService:HasTag(model, PLACED_PET_TAG) then
+			reveal()
+		end
+		nextScan = 0
+	end)
+end
+
 function Local.Scan()
 	if not plotsFolder then
 		local world = Workspace:FindFirstChild("World")
@@ -291,8 +407,8 @@ function Local.Scan()
 		local placed = plot:IsA("Model") and plot:FindFirstChild("PlacedPets")
 		if placed then
 			for _, model in placed:GetChildren() do
-				if model:IsA("Model") and not pets[model] then
-					Local.Add(model, plot :: Model)
+				if model:IsA("Model") then
+					Local.TryAdd(model, plot :: Model)
 				end
 			end
 		end
@@ -409,7 +525,25 @@ function Local.Pose(pet: Pet, now: number)
 end
 
 function Shared.OnStart()
-	local nextScan = 0
+	CollectionService:GetInstanceAddedSignal(PLACED_PET_TAG):Connect(function()
+		nextScan = 0
+	end)
+	CollectionService:GetInstanceRemovedSignal(PLACED_PET_TAG):Connect(function(model)
+		if not model:IsA("Model") then
+			return
+		end
+		pets[model] = nil
+		Local.DropAnchor(model)
+		-- Streaming can reuse the same client instance when it comes back.
+		if model:GetAttribute("PlotPetReady") then
+			model:SetAttribute("PlotPetReady", nil)
+			for _, descendant in model:GetDescendants() do
+				if descendant:IsA("BasePart") then
+					descendant.Transparency = 1
+				end
+			end
+		end
+	end)
 	RunService.RenderStepped:Connect(function(dt)
 		local now = os.clock()
 		if now >= nextScan then

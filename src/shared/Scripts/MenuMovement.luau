@@ -9,7 +9,7 @@
 	If TouchGui sits above a menu it swallows scroll drags on the menu (the player walks
 	instead of scrolling). So every watched menu panel is made Active (it sinks touches,
 	which keeps them away from the thumbstick) and, while any watched panel is on screen,
-	its ScreenGui is kept above TouchGui. Touches outside the panel still move the player.
+	its ScreenGui stays above TouchGui and the global effects. Touches outside the panel still move the player.
 ]]
 
 local GuiService = game:GetService("GuiService")
@@ -36,7 +36,7 @@ local function clearModal(inst: Instance)
 	end
 end
 
--- Watched menu panels -> true. Checked every frame to keep the open one above TouchGui.
+-- Watched menu panels -> true. Checked every frame to keep visible menus on top.
 local watched: { [GuiObject]: boolean } = {}
 -- ScreenGui we lifted -> { from = original DisplayOrder, to = the order we set }.
 local lifted: { [ScreenGui]: { from: number, to: number } } = {}
@@ -56,20 +56,21 @@ local function onScreen(root: GuiObject): ScreenGui?
 	return nil
 end
 
-local function touchGui(): ScreenGui?
+local function update()
 	local player = Players.LocalPlayer
 	local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
 	local touch = playerGui and playerGui:FindFirstChild("TouchGui")
+	local effects = playerGui and playerGui:FindFirstChild("GlobalEffectsGui")
+	local minimumOrder = -math.huge
 	if touch and touch:IsA("ScreenGui") then
-		return touch
+		minimumOrder = touch.DisplayOrder + 1
 	end
-	return nil
-end
+	if effects and effects:IsA("ScreenGui") then
+		minimumOrder = math.max(minimumOrder, effects.DisplayOrder + 1)
+	end
 
-local function update()
-	local touch = touchGui()
 	local want: { [ScreenGui]: boolean } = {}
-	if touch then
+	if minimumOrder > -math.huge then
 		for root in watched do
 			if root.Parent == nil then
 				watched[root] = nil
@@ -88,8 +89,8 @@ local function update()
 			entry = { from = gui.DisplayOrder, to = gui.DisplayOrder }
 			lifted[gui] = entry
 		end
-		if touch and gui.DisplayOrder <= touch.DisplayOrder then
-			gui.DisplayOrder = touch.DisplayOrder + 1
+		if gui.DisplayOrder < minimumOrder then
+			gui.DisplayOrder = minimumOrder
 			entry.to = gui.DisplayOrder
 		end
 	end
@@ -162,8 +163,7 @@ local function enableControls()
 	end
 end
 
--- Called by menus as they open (and every frame while open). The draw order against
--- TouchGui is handled by Watch's loop.
+-- Called by menus as they open (and every frame while open). Watch handles draw order.
 function MenuMovement.Enable(_menuGui: ScreenGui)
 	enableControls()
 end

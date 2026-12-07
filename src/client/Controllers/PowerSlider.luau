@@ -206,9 +206,8 @@ function Local.Save()
 	end
 end
 
--- Other ScreenGuis that stay while the panel is open: the hotbar / backpack and the touch
--- controls (thumbstick, jump).
-local KEEP_GUIS = { BackpackGui = true, TouchGui = true }
+-- Keep the inventory, touch controls, and active global effects on screen.
+local KEEP_GUIS = { BackpackGui = true, TouchGui = true, GlobalEffectsGui = true }
 
 function Local.HideOthers(mainGui: Instance)
 	local view = ui
@@ -305,15 +304,17 @@ function Local.Hit(position: Vector3): number?
 	if not (view and isOpen and view.panel.Visible) then
 		return nil
 	end
-	local function inside(object: GuiObject): boolean
+	local function inside(object: GuiObject, padding: number): boolean
 		local at, size = object.AbsolutePosition, object.AbsoluteSize
-		return position.X >= at.X - HIT_SLACK and position.X <= at.X + size.X + HIT_SLACK
-			and position.Y >= at.Y - HIT_SLACK and position.Y <= at.Y + size.Y + HIT_SLACK
+		return position.X >= at.X - padding and position.X <= at.X + size.X + padding
+			and position.Y >= at.Y - padding and position.Y <= at.Y + size.Y + padding
 	end
-	if inside(view.handle) then
+	-- On the track itself, only the visible handle should act as a drag grab.
+	local handlePadding = if inside(view.track, 0) then 0 else HIT_SLACK
+	if inside(view.handle, handlePadding) then
 		return position.X - (view.handle.AbsolutePosition.X + view.handle.AbsoluteSize.X / 2)
 	end
-	if inside(view.track) then
+	if inside(view.track, HIT_SLACK) then
 		return 0
 	end
 	return nil

@@ -9,6 +9,9 @@ local ServerStorage = game:GetService("ServerStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
+local CollectionService = game:GetService("CollectionService")
+local FishingZones = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("FishingZones"))
+local TutorialConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Tutorial"))
 local ProfileSaves = require(script.Parent.Parent.Utils.ProfileSaves)
 local RateLimit = require(script.Parent.Parent.Utils.RateLimit)
 local PlotsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Plots"))
@@ -31,6 +34,7 @@ local PLACE_COOLDOWN = 0.35
 local MENU_COOLDOWN = 0.2
 local SPOT_GAP = 4
 local PLACEMENT_HEIGHT_TOLERANCE = 2
+local FIRST_CATCH_RUN_UP = 14 -- studs back from the landward edge of the fishing zone
 local lastPlaceAt: { [Player]: number } = {}
 local allowPickup = RateLimit.new(8, 1)
 local lastMenuAt: { [Player]: number } = {}
@@ -565,6 +569,7 @@ function Local.BuildOwnerBillboard(slot, player: Player)
 
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "Billboard"
+	gui.AlwaysOnTop = true
 	gui.Size = UDim2.fromScale(style.StudWidth, style.StudHeight)
 	gui.LightInfluence = 0
 	gui.MaxDistance = style.MaxDistance
@@ -704,19 +709,9 @@ function Local.WritePets(data, list: { any })
 	data.plotPets(list)
 end
 
-function Local.PlacementFrame(plot: Model): (CFrame, Vector3)
-	local fence = plot:FindFirstChild("StudFence")
-	if fence and fence:IsA("Model") then
-		local cf, size = fence:GetBoundingBox()
-		return cf, Vector3.new(size.X * 0.72, size.Y, size.Z * 0.72)
-	end
-	return plot:GetPivot(), Vector3.new(24, 8, 24)
-end
-
 function Local.InPlacementBounds(plot: Model, worldPos: Vector3): boolean
-	local cf, size = Local.PlacementFrame(plot)
-	local localPos = cf:PointToObjectSpace(worldPos)
-	return math.abs(localPos.X) <= size.X * 0.5 and math.abs(localPos.Z) <= size.Z * 0.5
+	local frame, size = PlotsConfig.PlacementFrame(plot)
+	return PlotsConfig.InPlacementBounds(frame, size, worldPos)
 end
 
 -- Resolve a point on the stable plot floor, excluding decorative and player-owned objects.
@@ -732,11 +727,10 @@ function Local.PlacementSurface(slot, worldPos: Vector3): Vector3?
 	return nil
 end
 
--- Plot display size (largest dimension, studs) for a pet `size` studs big at PetScale with its
--- size variant: a smooth cap that keeps small pets near their size and never passes
--- PetDisplayMax (Configs.Plots).
-function Local.PetDisplaySize(size: number): number
-	local limit = PlotsConfig.PetDisplayMax or 34
+-- Large pets approach their tier's display limit smoothly.
+function Local.PetDisplaySize(size: number, sizeId: string?): number
+	local tierLimit = sizeId and PlotsConfig.PetDisplayMaxBySize[sizeId]
+	local limit = tierLimit or PlotsConfig.PetDisplayMax
 	local softness = PlotsConfig.PetDisplaySoftness or 2
 	return size / (1 + (size / limit) ^ softness) ^ (1 / softness)
 end
@@ -750,14 +744,16 @@ function Local.BuildPlacedPet(creatureId: string): Model?
 	local model = template:Clone()
 	model.Name = id
 	model:SetAttribute("CreatureId", id)
-	-- Streams in whole, so the client wander animation (PlotPetMotion) sees every part.
+	-- Keep the rig together. PlotPetMotion reveals it after its geometry arrives.
 	model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 	FishingCreatures.ScaleToNormalSize(model, id)
 	-- Variant keys: recolour for the mutation (sizing is done below, squeezed to fit the plot).
 	FishingCreatures.ApplyLook(model, id, false)
 	local normal = FishingCreatures.NormalSize(id)
 	if normal > 1e-3 then
-		local shown = Local.PetDisplaySize(normal * PlotsConfig.PetScale * CreatureVariants.VisualMultiplier(id))
+		local variant = CreatureVariants.Parse(id)
+		local sizeId = if variant then variant.size.Id else nil
+		local shown = Local.PetDisplaySize(normal * PlotsConfig.PetScale * CreatureVariants.VisualMultiplier(id), sizeId)
 		model:ScaleTo(model:GetScale() * shown / normal)
 	end
 	for _, descendant in model:GetDescendants() do
@@ -767,10 +763,18 @@ function Local.BuildPlacedPet(creatureId: string): Model?
 			descendant.CanTouch = false
 			descendant.CanQuery = true
 			descendant.Massless = true
+			if descendant.Transparency > 0 then
+				descendant:SetAttribute("PlotPetTransparency", descendant.Transparency)
+			end
+			if descendant:IsA("PartOperation") then
+				descendant:SetAttribute("PlotPetMeshSize", descendant.MeshSize)
+			end
+			descendant.Transparency = 1
 		elseif descendant:IsA("Script") or descendant:IsA("LocalScript") then
 			descendant:Destroy()
 		end
 	end
+	model:SetAttribute("PlotPetDescendantCount", #model:GetDescendants())
 	return model
 end
 
@@ -785,6 +789,7 @@ function Local.SpawnPetOnPlot(slot, entry, ownerUserId: number)
 	model:SetAttribute("PetId", entry.id)
 	model:SetAttribute("CreatureId", entry.creatureId)
 	model:SetAttribute("OwnerUserId", ownerUserId)
+	CollectionService:AddTag(model, "PlacedPlotPet")
 	model.Parent = Local.PetsFolder(plot)
 end
 
@@ -815,7 +820,7 @@ function Local.RebuildPets(player: Player, slot)
 				then Local.PlacementSurface(slot, horizontal)
 				else nil
 			if not floor then
-				local frame = Local.PlacementFrame(slot.model)
+				local frame = PlotsConfig.PlacementFrame(slot.model)
 				floor = Local.PlacementSurface(slot, frame.Position) or slot.base.Position
 			end
 			local localPos = pivot:PointToObjectSpace(floor)
@@ -935,9 +940,11 @@ end
 -- or no ground is free.
 function Local.FindSpot(slot, pets): Vector3?
 	local plot = slot.model
-	local cf, size = Local.PlacementFrame(plot)
-	local halfX = size.X * 0.5 * 0.82
-	local halfZ = size.Z * 0.5 * 0.82
+	local cf, size = PlotsConfig.PlacementFrame(plot)
+	-- Keep automatic placements grouped inside the fence.
+	local fill = if plot:FindFirstChild("StudFence") then 0.72 * 0.82 else 0.82
+	local halfX = size.X * 0.5 * fill
+	local halfZ = size.Z * 0.5 * fill
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local exclude = {}
@@ -1201,7 +1208,7 @@ function Local.OnPlotMenu(player: Player, action: any, arg: any)
 	end
 end
 
-function Local.MoveToPlot(player: Player, slot)
+function Local.MoveToPlot(player: Player, slot, facePlot: boolean?)
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not root or not root:IsA("BasePart") then
@@ -1209,7 +1216,54 @@ function Local.MoveToPlot(player: Player, slot)
 	end
 	local base = slot.base
 	local stand = base.CFrame * CFrame.new(0, base.Size.Y * 0.5 + 3, 0)
-	root.CFrame = CFrame.lookAt(stand.Position, stand.Position + base.CFrame.LookVector)
+	local position = stand.Position
+	local direction = base.CFrame.LookVector
+	if facePlot then
+		local plotPosition = slot.model:GetPivot().Position
+		local towardPlot = Vector3.new(plotPosition.X - position.X, 0, plotPosition.Z - position.Z)
+		if towardPlot.Magnitude > 1e-3 then
+			direction = towardPlot
+		end
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end
+	root.CFrame = CFrame.lookAt(position, position + direction)
+end
+
+function Local.MoveToSpawn(player: Player, slot, character: Model)
+	local root = character:WaitForChild("HumanoidRootPart", 5)
+	if player.Character ~= character or slot.owner ~= player or not root or not root:IsA("BasePart") then
+		return
+	end
+	local data = Data.server[player]
+	if data and data.tutorialStep() == TutorialConfig.Steps.FirstCatch then
+		for _, zone in CollectionService:GetTagged(FishingZones.TAG) do
+			if zone:IsA("BasePart") and zone:IsDescendantOf(lobby) then
+				local direction = FishingZones.GetCastStand(zone, 0).LookVector
+				local localDirection = zone.CFrame:VectorToObjectSpace(direction)
+				local halfWidth = if math.abs(localDirection.X) >= math.abs(localDirection.Z)
+					then zone.Size.X / 2 else zone.Size.Z / 2
+				local approach = zone.Position - direction * (halfWidth + FIRST_CATCH_RUN_UP)
+				local params = RaycastParams.new()
+				params.FilterType = Enum.RaycastFilterType.Exclude
+				params.FilterDescendantsInstances = { character }
+				params.RespectCanCollide = true
+				local floor = workspace:Raycast(approach + Vector3.new(0, 4, 0), Vector3.new(0, -16, 0), params)
+				if floor then
+					local humanoid = character:FindFirstChildOfClass("Humanoid")
+					local height = if humanoid then math.max(3, humanoid.HipHeight + root.Size.Y / 2) else 3
+					local position = floor.Position + Vector3.new(0, height, 0)
+					root.AssemblyLinearVelocity = Vector3.zero
+					root.AssemblyAngularVelocity = Vector3.zero
+					local pose = CFrame.lookAt(position, position + direction)
+					root.CFrame = pose
+					character:SetAttribute(TutorialConfig.SpawnPoseAttribute, pose)
+					return
+				end
+			end
+		end
+	end
+	Local.MoveToPlot(player, slot)
 end
 
 -- Equips one of the player's own creature tools for this creature, if they have it.
@@ -1343,8 +1397,11 @@ function Local.Assign(player: Player)
 	Local.ApplyZoneTier(slot, if data then Local.StoredZoneTier(data) else TrainingZonesConfig.DefaultTier)
 	Local.RebuildPets(player, slot)
 	Local.BuildOwnerBillboard(slot, player)
-	Local.MoveToPlot(player, slot)
 	lastIncomeAt[player] = os.clock()
+	local character = player.Character
+	if character then
+		task.defer(Local.MoveToSpawn, player, slot, character)
+	end
 end
 
 function Local.Refresh(player: Player)
@@ -1525,13 +1582,11 @@ function Local.EnsureRemote(remotes: Folder, name: string): RemoteEvent
 end
 
 function Local.Hook(player: Player)
-	player.CharacterAdded:Connect(function()
-		task.defer(function()
-			local index = Local.Assigned[player]
-			if index then
-				Local.MoveToPlot(player, Local.Slots[index])
-			end
-		end)
+	player.CharacterAdded:Connect(function(character)
+		local index = Local.Assigned[player]
+		if index then
+			task.defer(Local.MoveToSpawn, player, Local.Slots[index], character)
+		end
 	end)
 
 	task.spawn(function()
@@ -1562,7 +1617,8 @@ function Shared.OnStart()
 	Local.EnsureRemote(remotes, "PlacePlotPet").OnServerEvent:Connect(Local.OnPlacePetRequest)
 	Local.EnsureRemote(remotes, "PickupPlotPet").OnServerEvent:Connect(Local.OnPickupPetRequest)
 	Local.EnsureRemote(remotes, "PlotMenu").OnServerEvent:Connect(Local.OnPlotMenu)
-	Local.EnsureRemote(remotes, "ReturnToPlot").OnServerEvent:Connect(function(player: Player, action: unknown, argument: unknown)
+	local returnToPlot = Local.EnsureRemote(remotes, "ReturnToPlot")
+	returnToPlot.OnServerEvent:Connect(function(player: Player, action: unknown, argument: unknown)
 		if action == "Equip" then
 			Local.EquipCreature(player, argument)
 			return
@@ -1578,7 +1634,8 @@ function Shared.OnStart()
 			return
 		end
 		if FishingServer.ConsumePlotReturn(player, argument) then
-			Local.MoveToPlot(player, slot)
+			Local.MoveToPlot(player, slot, true)
+			returnToPlot:FireClient(player, argument, root.CFrame)
 		end
 	end)
 

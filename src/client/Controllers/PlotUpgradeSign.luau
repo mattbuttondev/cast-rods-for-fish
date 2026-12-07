@@ -362,6 +362,9 @@ function Local.Watch(player: Player, spec)
 			local tier = Local.Tier(spec, shownFor)
 			Local.Paint(spec, shownGui, tier)
 			if shownPrompt then
+				if spec.tierAttribute == "ZoneTier" then
+					shownPrompt.ActionText = if tier == 0 then "Buy" else "Upgrade"
+				end
 				shownPrompt.Enabled = spec.cost(tier) ~= nil
 			end
 		end

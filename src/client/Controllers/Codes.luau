@@ -19,6 +19,7 @@ local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForC
 local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local MAX_LENGTH = 10 -- characters the code box accepts
+local MAX_TEXT_SIZE = 24
 
 function Shared.OnStart()
 	local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
@@ -32,6 +33,16 @@ function Shared.OnStart()
 		warn("[Codes] ShopFrame CodesFrame is missing CodeInput / RedeemCodeButton")
 		return
 	end
+	-- Keep short codes from growing to fill the field on mobile.
+	input.TextSize = MAX_TEXT_SIZE
+	local textSizeConstraint = input:FindFirstChildOfClass("UITextSizeConstraint")
+	if not textSizeConstraint then
+		textSizeConstraint = Instance.new("UITextSizeConstraint")
+	end
+	textSizeConstraint.MinTextSize = 9
+	textSizeConstraint.MaxTextSize = MAX_TEXT_SIZE
+	textSizeConstraint.Parent = input
+
 	local remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("RedeemCode") :: RemoteEvent
 
 	-- Typed text is shown in capitals and cut off at MAX_LENGTH characters.

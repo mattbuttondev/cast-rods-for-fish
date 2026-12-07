@@ -4,6 +4,7 @@ local RunService = game:GetService("RunService")
 local Packages = ReplicatedStorage.Packages
 local DataServiceTyped = require(Packages.DataServiceTyped)
 local RainbowWormsConfig = require(ReplicatedStorage.Configs.RainbowWorms)
+local Titles = require(ReplicatedStorage.Configs.Titles)
 
 local Local = {}
 
@@ -40,6 +41,9 @@ Local.Template = {
 	-- Baits bought at the booth (Configs.Baits ids -> true) and the one hung under the bobber.
 	ownedBaits = { Worm = true } :: { [string]: boolean },
 	equippedBait = "Worm",
+	-- Rods (Configs.Rods ids -> true) and the one equipped (on the back and cast with).
+	ownedRods = { Basic = true } :: { [string]: boolean },
+	equippedRod = "Basic",
 	-- Rainbow worms (Services/RainbowWorms): how many the player owns.
 	rainbowWorms = 0,
 	rainbowWormActive = false, -- legacy flag for a worm previously deducted before a cast
@@ -64,13 +68,17 @@ Local.Template = {
 	sfxVolume = 1,
 	showOtherPets = true,
 	showOwnPets = true,
+	preventPlayerHooks = false,
 	-- Visibility preferences for the account in Configs.Admin.
 	showAdminButton = true,
 	showOwnerTitle = true,
+	selectedTitle = Titles.Automatic,
 	-- Overhead name tag titles (Services/Overhead): total Robux spent on donation products
 	-- (Services/Donations; > 0 = "Donator"), and codes redeemed (Configs/Codes ids -> true;
 	-- OG5000 = "OG").
 	robuxDonated = 0,
+	-- Older profiles can seed spending from their recorded donations on first load.
+	robuxSpent = -1,
 	redeemedCodes = {} :: { [string]: boolean },
 	-- Lifetime leaderboard stats: total money gained, animals caught, and the rarest
 	-- mutation and size combination (FishingCreatures.RevealOdds).
@@ -103,6 +111,11 @@ local Shared = DataServiceTyped({
 
 if RunService:IsServer() then
 	Local.SessionStartedAt = {} :: { [Player]: number }
+
+	function Shared.GetSessionPlaytime(player: Player): number
+		local startedAt = Local.SessionStartedAt[player]
+		return if startedAt then math.max(0, os.time() - startedAt) else 0
+	end
 
 	local function finite(value: any): boolean
 		return typeof(value) == "number" and value == value and math.abs(value) ~= math.huge
@@ -146,6 +159,13 @@ if RunService:IsServer() then
 		if typeof(data.equippedBait) ~= "string" or data.ownedBaits[data.equippedBait] ~= true then
 			data.equippedBait = "Worm"
 		end
+		if typeof(data.ownedRods) ~= "table" then
+			data.ownedRods = {}
+		end
+		data.ownedRods.Basic = true -- the starter rod is always owned
+		if typeof(data.equippedRod) ~= "string" or data.ownedRods[data.equippedRod] ~= true then
+			data.equippedRod = "Basic"
+		end
 		data.rainbowWorms = if finite(data.rainbowWorms) then math.max(0, math.floor(data.rainbowWorms)) else 0
 		if data.rainbowWormActive == true then
 			data.rainbowWorms += RainbowWormsConfig.UseCost
@@ -168,7 +188,26 @@ if RunService:IsServer() then
 				data[key] = true
 			end
 		end
+		local title = if typeof(data.selectedTitle) == "string" then Titles.SelectionKey(data.selectedTitle) else nil
+		if
+			title == nil
+			or (
+				title ~= Titles.Automatic
+				and title ~= Titles.None
+				and not Titles.Titles[title]
+				and not Titles.LeaderboardTitles[title]
+			)
+		then
+			title = Titles.Automatic
+		end
+		data.selectedTitle = title
+		data.preventPlayerHooks = data.preventPlayerHooks == true
+		player:SetAttribute("PreventPlayerHooks", data.preventPlayerHooks)
 		data.robuxDonated = if finite(data.robuxDonated) then math.max(0, math.floor(data.robuxDonated)) else 0
+		data.robuxSpent = if finite(data.robuxSpent) and data.robuxSpent >= 0
+			then math.floor(data.robuxSpent)
+			else data.robuxDonated
+		data.totalPlaytime = if finite(data.totalPlaytime) then math.max(0, math.floor(data.totalPlaytime)) else 0
 		if typeof(data.redeemedCodes) ~= "table" then
 			data.redeemedCodes = {}
 		end
@@ -246,14 +285,9 @@ if RunService:IsServer() then
 	end
 
 	Shared.server.Service:addPlayerRemovingCallback(function(player: Player, data)
-		local startedAt = Local.SessionStartedAt[player]
+		data.totalPlaytime += Shared.GetSessionPlaytime(player)
 		Local.SessionStartedAt[player] = nil
 		data.lastLeft = os.time()
-		if startedAt == nil then
-			return
-		end
-
-		data.totalPlaytime += math.max(0, os.time() - startedAt)
 	end)
 end
 

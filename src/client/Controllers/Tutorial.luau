@@ -88,7 +88,7 @@ local MARKER_SIZE = 5 -- studs
 local MARKER_BOB = 0.6
 -- Pinned message
 local MESSAGE_NAME = "TutorialMessage"
-local MESSAGE_ORDER = -2e6 -- above everything else in the message list (announcements are -1e6)
+local MESSAGE_ORDER = -2e6 -- Below AdminMessage banners and above other announcements.
 local MESSAGE_IN = TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 local MESSAGE_OUT = TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.In)
 local MESSAGE_BELOW_GAP = 6 -- pixels between the training HUD's LEVEL UP banner and the message
@@ -216,7 +216,7 @@ function Local.OnPad(): boolean
 	return character ~= nil and character:GetAttribute("PadTarget") ~= nil
 end
 
--- The half circle in front of your bait booth (Controllers/FoodShop opens the shop in it):
+-- The half circle in front of your bait booth (Controllers/FishingShop opens the shop in it):
 -- its centre and radius, and a spot in its front half to lead the player to.
 function Local.BoothSpot(): (Vector3?, Vector3?, number?)
 	local booth = Workspace:FindFirstChild("PlotBooth")
@@ -268,18 +268,28 @@ function Local.OpenMenu(name: string): GuiObject?
 	return if menu and Local.Shown(menu) then menu else nil
 end
 
--- The bait shop's buy button for the next bait you don't own (Purchase, or the red one when
--- you can't afford it yet).
+-- Guide the first non-starter purchase. Ownership can replicate before the next tutorial step.
 function Local.NextBaitButton(): GuiObject?
-	local shop = Local.OpenMenu("FoodShopFrame")
-	local items = shop and shop:FindFirstChild("FoodItems", true)
-	if not items then
+	local owned = Local.Read("ownedBaits")
+	if typeof(owned) ~= "table" then
 		return nil
 	end
-	local owned = Local.Read("ownedBaits")
-	owned = if typeof(owned) == "table" then owned else {}
+	for id, hasBait in owned do
+		if id ~= BaitsConfig.Default and hasBait == true then
+			return nil
+		end
+	end
+	local shop = Local.OpenMenu("FishingShopFrame")
+	local items = shop and shop:FindFirstChild("Baits", true)
+	if not items or not items:IsA("ScrollingFrame") then
+		return nil
+	end
+	if not items.Visible then
+		local tab = shop:FindFirstChild("BaitsTab", true)
+		return if tab and tab:IsA("GuiButton") and Local.Shown(tab) then tab else nil
+	end
 	for _, bait in BaitsConfig.List do
-		if owned[bait.Id] ~= true then
+		if bait.Id ~= BaitsConfig.Default then
 			local card = items:FindFirstChild(bait.Id)
 			if not card then
 				return nil
@@ -931,7 +941,7 @@ end
 function Local.BuyBaitGuide(): Guide
 	return {
 		target = function()
-			if Local.OpenMenu("FoodShopFrame") then
+			if Local.OpenMenu("FishingShopFrame") then
 				return nil -- the shop is open: the screen chevron takes over
 			end
 			local spot = Local.BoothSpot()
@@ -951,7 +961,7 @@ function Local.ThrowAgainGuide(): Guide
 	local guide = Local.FirstCatchGuide()
 	guide.message = TutorialConfig.Messages[TutorialConfig.Steps.ThrowAgain]
 	guide.pointAt = function()
-		local shop = Local.OpenMenu("FoodShopFrame")
+		local shop = Local.OpenMenu("FishingShopFrame")
 		local close = shop and shop:FindFirstChild("CloseButton", true)
 		return if close and Local.Shown(close) then close :: GuiObject else nil
 	end
@@ -976,7 +986,58 @@ Local.Guides = {
 
 ------------------------------------------------------------------------
 
+-- Align once after the spawn arrives and Roblox's camera has attached to this character.
+function Local.WatchSpawnCamera(character: Model)
+	local attribute = TutorialConfig.SpawnPoseAttribute
+	local function align(pose: CFrame)
+		if player.Character ~= character then
+			return
+		end
+		local binding = "TutorialSpawnCamera"
+		local deadline = os.clock() + 5
+		RunService:UnbindFromRenderStep(binding)
+		RunService:BindToRenderStep(binding, Enum.RenderPriority.Camera.Value + 1, function()
+			if player.Character ~= character or player:GetAttribute("CastingHere") or os.clock() >= deadline then
+				RunService:UnbindFromRenderStep(binding)
+				return
+			end
+			local camera = Workspace.CurrentCamera
+			local humanoid = character:FindFirstChildOfClass("Humanoid")
+			local root = character:FindFirstChild("HumanoidRootPart")
+			if not (camera and camera.CameraType == Enum.CameraType.Custom and humanoid
+				and camera.CameraSubject == humanoid and root and root:IsA("BasePart")
+				and (root.Position - pose.Position).Magnitude <= 6)
+			then
+				return
+			end
+
+			local focus = root.Position + Vector3.new(0, 2, 0)
+			local eye = focus - pose.LookVector * 12 + Vector3.new(0, 3, 0)
+			camera.Focus = CFrame.new(focus)
+			camera.CFrame = CFrame.lookAt(eye, focus)
+			RunService:UnbindFromRenderStep(binding)
+		end)
+	end
+
+	local pose = character:GetAttribute(attribute)
+	if typeof(pose) == "CFrame" then
+		align(pose)
+	else
+		character:GetAttributeChangedSignal(attribute):Once(function()
+			local spawnPose = character:GetAttribute(attribute)
+			if typeof(spawnPose) == "CFrame" then
+				align(spawnPose)
+			end
+		end)
+	end
+end
+
 function Shared.OnStart()
+	player.CharacterAdded:Connect(Local.WatchSpawnCamera)
+	if player.Character then
+		Local.WatchSpawnCamera(player.Character)
+	end
+
 	local running: number? = nil -- the step currently being shown
 
 	local function refresh()

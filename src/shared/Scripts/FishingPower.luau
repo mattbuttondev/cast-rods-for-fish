@@ -3,7 +3,7 @@
 
 	Stepping onto a fishing zone plants the player at the zone's cast stand (the same
 	spot the cast uses), locks their movement, frames them with a fixed camera (just
-	left of the bar) and hides every other GUI. The meter's marker sweeps up and down
+	left of the bar) and hides the surrounding gameplay HUD. The meter's marker sweeps up and down
 	the bar from +0 (bottom) to +20 (top), ticking as it goes. A tap / click anywhere
 	locks it: the caption turns into a rating (PERFECT! / GREAT! / GOOD / OKAY / POOR /
 	BAD) coloured to match the bar, with a hit (shake, flash, sound, letterbox bars,
@@ -493,7 +493,7 @@ function FishingPower:_hideGuis()
 	end
 	for _, gui in playerGui:GetChildren() do
 		local keep = gui.Name == "MainGui" or gui.Name == "FishingGui" or gui.Name == "FishingBars"
-			or gui.Name == "MessagesGui" -- message banners (they used to live in MainGui)
+			or gui.Name == "MessagesGui" or gui.Name == "GlobalEffectsGui"
 		if gui:IsA("ScreenGui") and not keep and gui.Enabled then
 			hidden[gui] = true
 			gui.Enabled = false

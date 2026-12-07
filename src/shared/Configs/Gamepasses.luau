@@ -18,12 +18,14 @@ local Shared = {}
 Shared.Passes = {
 	DoubleCash = {
 		PassId = 2098555919,
+		LeaderboardRobux = 90,
 		Card = "DoubleCash",
 		CashMultiplier = 2,
 		Badge = { "BottomLeftFrame", "Stats", "Cash", "Content", "Multiplier" },
 	},
 	DoubleXP = {
 		PassId = 2099527773,
+		LeaderboardRobux = 135,
 		Card = "DoubleXP",
 		XpMultiplier = 2,
 		Badge = { "BottomLeftFrame", "Stats", "Strength", "Content", "Multiplier" },

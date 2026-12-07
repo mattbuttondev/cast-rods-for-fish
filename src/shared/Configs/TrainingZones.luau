@@ -23,7 +23,10 @@
 		15 Prehistoric World, 16 Grand Prehistoric World
 		17 Ancient Atlantis, 18 Grand Ancient Atlantis
 		19 The Abyss, 20 Grand Abyss
+		21 Lunar Lagoon, 22 Grand Lunar Lagoon
+		23 Future Falls, 24 Grand Future Falls
 	Grand / Mega zones keep the stage's colours with more and bigger stage props.
+	Tiers 21-24 go past the bar list we copied: their prices carry on its ~6-7x step.
 	Zone models: five sit on the plots' pads (ZoneTier 1, 4, 11, 13, 17); the rest are in
 	ServerStorage.ExtraTrainingZones (ZoneTier + BaseOffset attributes). Plots.EnsureZoneTemplates
 	collects both.
@@ -31,7 +34,7 @@
 
 local Shared = {}
 
-Shared.MaxTier = 20
+Shared.MaxTier = 24
 -- Tier 0 = no zone yet: the plot shows only the zone's dashed outline (no pond, no pad) until
 -- the first zone is bought for UnlockCost from the zone's upgrade button.
 Shared.DefaultTier = 0
@@ -76,6 +79,10 @@ Shared.UpgradeCosts = {
 	7e15, -- -> 18 Sapphire
 	50e15, -- -> 19 Amethyst
 	300e15, -- -> 20 Inferno
+	2e18, -- -> 21 Lunar Lagoon
+	13e18, -- -> 22 Grand Lunar Lagoon
+	90e18, -- -> 23 Future Falls
+	600e18, -- -> 24 Grand Future Falls
 }
 
 -- Tier -> display name (matches authored Theme on the zone models).
@@ -100,6 +107,10 @@ Shared.List = {
 	{ Tier = 18, Id = "GrandAncientAtlantis", DisplayName = "Grand Ancient Atlantis" },
 	{ Tier = 19, Id = "TheAbyss", DisplayName = "The Abyss" },
 	{ Tier = 20, Id = "GrandAbyss", DisplayName = "Grand Abyss" },
+	{ Tier = 21, Id = "LunarLagoon", DisplayName = "Lunar Lagoon" },
+	{ Tier = 22, Id = "GrandLunarLagoon", DisplayName = "Grand Lunar Lagoon" },
+	{ Tier = 23, Id = "FutureFalls", DisplayName = "Future Falls" },
+	{ Tier = 24, Id = "GrandFutureFalls", DisplayName = "Grand Future Falls" },
 }
 
 Shared.ByTier = {}

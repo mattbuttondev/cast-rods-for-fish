@@ -1,14 +1,14 @@
 --[[
 	PlotPets
-	Equip a creature from Satchel, then click inside your plot to place it. While one is held,
-	a ring on the floor under the cursor shows where it would go (yellow inside your plot, red
-	outside). Pick it back up from the plot menu.
+	Equip a creature from Satchel, then click anywhere inside your plot fence to place it.
+	The ring shows where the click lands on the plot floor. Pick a pet up from the plot menu.
 	Placed pets get an overhead name / income label. Your own pets also get a black outline.
 ]]
 
 local Local = {}
 local Shared = {}
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -149,6 +149,9 @@ end
 
 function Local.ApplyPetVisuals(model: Model, player: Player)
 	Local.ClearOwnerVisuals(model, player)
+	if model:GetAttribute("PlotPetDescendantCount") and not model:GetAttribute("PlotPetReady") then
+		return
+	end
 	local ownerId = model:GetAttribute("OwnerUserId")
 	if ownerId == player.UserId then
 		local style = PlotsConfig.PetHighlight
@@ -304,8 +307,19 @@ function Local.WatchPet(model: Instance, player: Player)
 		return
 	end
 	Local.ApplyPetVisuals(model, player)
-	model:GetAttributeChangedSignal("OwnerUserId"):Connect(function()
+	local ownerChanged = model:GetAttributeChangedSignal("OwnerUserId"):Connect(function()
 		Local.ApplyPetVisuals(model, player)
+	end)
+	local readyChanged = model:GetAttributeChangedSignal("PlotPetReady"):Connect(function()
+		Local.ApplyPetVisuals(model, player)
+	end)
+	local ancestryChanged: RBXScriptConnection
+	ancestryChanged = model.AncestryChanged:Connect(function()
+		if not model:IsDescendantOf(Workspace) then
+			ownerChanged:Disconnect()
+			readyChanged:Disconnect()
+			ancestryChanged:Disconnect()
+		end
 	end)
 end
 
@@ -377,21 +391,6 @@ function Shared.OnStart()
 
 	Local.StartHighlights(player)
 
-	local function inPlacementBounds(plot: Model, worldPos: Vector3): boolean
-		local fence = plot:FindFirstChild("StudFence")
-		local cf: CFrame
-		local size: Vector3
-		if fence and fence:IsA("Model") then
-			cf, size = fence:GetBoundingBox()
-			size = Vector3.new(size.X * 0.72, size.Y, size.Z * 0.72)
-		else
-			cf = plot:GetPivot()
-			size = Vector3.new(24, 8, 24)
-		end
-		local localPos = cf:PointToObjectSpace(worldPos)
-		return math.abs(localPos.X) <= size.X * 0.5 and math.abs(localPos.Z) <= size.Z * 0.5
-	end
-
 	local function equippedCreature(): (Tool?, string?)
 		local character = player.Character
 		if not character then
@@ -409,26 +408,7 @@ function Shared.OnStart()
 		return nil, nil
 	end
 
-	local function findOwnedPlot(worldPos: Vector3, hitInstance: Instance?): Model?
-		if hitInstance and hitInstance:FindFirstAncestor("PlacedPets") then
-			return nil
-		end
-
-		local plots = Local.PlotsFolder()
-		if not plots then
-			return nil
-		end
-		for _, child in plots:GetChildren() do
-			if child:IsA("Model") and child:GetAttribute("OwnerUserId") == player.UserId then
-				if inPlacementBounds(child, worldPos) then
-					return child
-				end
-			end
-		end
-		return nil
-	end
-
-	-- What's under a screen point: the hit, the spot a pet would go, and your plot if it's valid.
+	-- Use the same floor for the preview and for the placement request.
 	local function aimAt(screenX: number, screenY: number): (RaycastResult?, Vector3?, Model?)
 		local camera = Workspace.CurrentCamera
 		if not camera then
@@ -437,13 +417,63 @@ function Shared.OnStart()
 		local ray = camera:ViewportPointToRay(screenX, screenY)
 		local params = RaycastParams.new()
 		params.FilterType = Enum.RaycastFilterType.Exclude
-		params.FilterDescendantsInstances = { player.Character }
-		local result = Workspace:Raycast(ray.Origin, ray.Direction * 500, params)
-		if not result then
-			return nil, nil, nil
+		local plotsFolder = Local.PlotsFolder()
+		local plots = if plotsFolder then plotsFolder:GetChildren() else {}
+		local excluded: { Instance } = {}
+		if player.Character then
+			table.insert(excluded, player.Character)
 		end
-		local worldPos = result.Position + result.Normal * 0.4
-		return result, worldPos, findOwnedPlot(worldPos, result.Instance)
+		local ownedPlot: Model? = nil
+		-- Wandering pets can pass between the camera and the placement surface.
+		for _, plot in plots do
+			if plot:IsA("Model") and plot:GetAttribute("OwnerUserId") == player.UserId then
+				ownedPlot = plot
+			end
+			local placedPets = plot:FindFirstChild("PlacedPets")
+			if placedPets then
+				table.insert(excluded, placedPets)
+			end
+		end
+		params.FilterDescendantsInstances = excluded
+		local result = Workspace:Raycast(ray.Origin, ray.Direction * 500, params)
+		if not result or not ownedPlot or not plotsFolder then
+			return result, nil, nil
+		end
+		for _, plot in plots do
+			if plot ~= ownedPlot and plot:IsA("Model") and result.Instance:IsDescendantOf(plot) then
+				return result, nil, nil
+			end
+		end
+
+		local frame, size = PlotsConfig.PlacementFrame(ownedPlot)
+		local position = result.Position
+		if not PlotsConfig.InPlacementBounds(frame, size, position) then
+			return result, nil, nil
+		end
+		local surfaces: { Instance } = {}
+		local lobby = plotsFolder.Parent
+		local ground = lobby and lobby:FindFirstChild("Ground")
+		if ground then
+			table.insert(surfaces, ground)
+		end
+		-- Plot pads can be siblings of the plots or part of the owned plot.
+		for _, child in plots do
+			if child:IsA("BasePart") and child.Name == "Base" then
+				table.insert(surfaces, child)
+			end
+		end
+		local base = ownedPlot:FindFirstChild("Base")
+		if base and base:IsA("BasePart") then
+			table.insert(surfaces, base)
+		end
+		params.FilterType = Enum.RaycastFilterType.Include
+		params.FilterDescendantsInstances = surfaces
+		local origin = Vector3.new(position.X, frame.Position.Y + 12, position.Z)
+		local floor = Workspace:Raycast(origin, Vector3.new(0, -24, 0), params)
+		if not floor or floor.Normal.Y <= 0.45 then
+			return result, nil, nil
+		end
+		return floor, floor.Position + Vector3.new(0, 0.4, 0), ownedPlot
 	end
 
 	local function placeAt(screenX: number, screenY: number)
@@ -473,12 +503,17 @@ function Shared.OnStart()
 		if processed then
 			return
 		end
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			placeAt(input.Position.X, input.Position.Y)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			local mouse = UserInputService:GetMouseLocation()
+			placeAt(mouse.X, mouse.Y)
+		elseif input.UserInputType == Enum.UserInputType.Touch then
+			-- InputObject positions include the GUI inset. The ray uses viewport coordinates.
+			local inset = GuiService:GetGuiInset()
+			placeAt(input.Position.X + inset.X, input.Position.Y + inset.Y)
 		end
 	end)
 
-	-- Placement ring: a flat ring (plus a faint fill) lying on whatever the cursor is over.
+	-- Placement ring: a flat ring (plus a faint fill) on the plot floor or an invalid hit.
 	-- Adorned to Terrain, so its CFrame is in world space; nothing to collide with or hit.
 	local ring = Instance.new("CylinderHandleAdornment")
 	ring.Name = "PlotPetPlacementRing"

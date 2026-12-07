@@ -6,10 +6,12 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
+local PurchaseAnnouncements = require(script.Parent:WaitForChild("PurchaseAnnouncements"))
 local SAVE_TIMEOUT = 10
 
 -- Handlers update the active profile synchronously. Defer UI work until after receipt bookkeeping.
-type GrantHandler = (Player, { [string]: any }) -> boolean
+-- The optional second return describes the reward for the chat announcement.
+type GrantHandler = (Player, { [string]: any }) -> (boolean, string?)
 local handlers: { [number]: GrantHandler } = {}
 local grantsInProgress = {}
 
@@ -49,7 +51,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 			return retry
 		end
 		grantsInProgress[purchaseId] = true
-		local ok, granted = pcall(handler, player, receipt)
+		local ok, granted, announcement = pcall(handler, player, receipt)
 		grantsInProgress[purchaseId] = nil
 		if not ok then
 			warn(`[Purchases] product {receipt.ProductId} handler errored: {granted}`)
@@ -58,12 +60,30 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 		if granted ~= true then
 			return retry
 		end
+		-- Use the actual developer-product charge, including a donation's receipt.
+		local spent = receipt.CurrencySpent
+		if typeof(spent) == "number" and spent > 0 and spent < math.huge then
+			profile.Data.robuxSpent += math.floor(spent)
+		end
 		local receipts = profile.Data.processedPurchaseReceipts
 		if typeof(receipts) ~= "table" then
 			receipts = {}
 			profile.Data.processedPurchaseReceipts = receipts
 		end
 		receipts[purchaseId] = true
+
+		-- Only a newly granted receipt registers an announcement, even if Roblox retries it
+		-- or the save completes after this callback has timed out.
+		local connection
+		connection = profile.OnAfterSave:Connect(function(savedData)
+			if connection and containsReceipt(savedData, purchaseId) then
+				connection:Disconnect()
+				connection = nil
+				PurchaseAnnouncements.Broadcast(
+					`product:{purchaseId}`, player.Name, receipt.ProductId, Enum.InfoType.Product, announcement
+				)
+			end
+		end)
 	end
 
 	profile:Save()

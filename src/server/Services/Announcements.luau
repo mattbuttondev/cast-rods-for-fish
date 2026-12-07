@@ -13,10 +13,8 @@ local Notifications = require(script.Parent:WaitForChild("Notifications"))
 local RichText = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("AnnouncementRichText"))
 
 local TOPIC = "AdminAnnouncementsV1"
-local COOLDOWN = 10
 local seen = {}
 local sending = false
-local nextSendAt = 0
 
 local function validText(text: any): boolean
 	if typeof(text) ~= "string" or #text > Config.MaxBytes or not text:find("%S") or text:find("%c") then
@@ -38,10 +36,13 @@ local function deliver(payload: any)
 	local speed = if typeof(payload.speed) == "string" and Config.SpeedMultiplier[payload.speed] then payload.speed else Config.DefaultSpeed
 	local displayTime = if table.find(Config.DisplayTimes, payload.displayTime) then payload.displayTime else Config.DefaultDisplayTime
 	local styles = if RichText.IsValid(payload.text, payload.styles) then payload.styles else nil
-	Notifications.BroadcastGeneric(payload.text, payload.animated, speed, displayTime, styles)
+	local adminBanner = payload.bannerStyle == Config.AdminBannerStyle
+	local senderId = if adminBanner and typeof(payload.senderId) == "number" and payload.senderId > 0
+		and payload.senderId % 1 == 0 then payload.senderId else nil
+	Notifications.BroadcastGeneric(payload.text, payload.animated, speed, displayTime, styles, adminBanner, senderId)
 end
 
-local function send(player: Player, text: any, animated: any, speed: any, displayTime: any, styles: any): (boolean, string)
+local function send(player: Player, text: any, animated: any, speed: any, displayTime: any, styles: any, bannerStyle: any): (boolean, string)
 	if not Admin.IsAdmin(player) then
 		return false, "Admin access required."
 	end
@@ -60,12 +61,15 @@ local function send(player: Player, text: any, animated: any, speed: any, displa
 	if typeof(speed) ~= "string" or not Config.SpeedMultiplier[speed] or not table.find(Config.DisplayTimes, displayTime) then
 		return false, "Choose a valid typing speed and read time."
 	end
-	if sending or os.clock() < nextSendAt then
-		return false, "Wait a few seconds before sending again."
+	bannerStyle = if bannerStyle == nil then Config.DefaultBannerStyle else bannerStyle
+	if not table.find(Config.BannerStyles, bannerStyle) then
+		return false, "Choose a valid banner style."
+	end
+	if sending then
+		return false, "An announcement is currently sending."
 	end
 
 	sending = true
-	nextSendAt = os.clock() + COOLDOWN
 	local filtered, broadcast = pcall(function()
 		local result = TextService:FilterStringAsync(text, player.UserId)
 		return result:GetNonChatStringForBroadcastAsync()
@@ -79,6 +83,8 @@ local function send(player: Player, text: any, animated: any, speed: any, displa
 		id = HttpService:GenerateGUID(false), text = broadcast, animated = animated, speed = speed, displayTime = displayTime,
 		-- Moderation can change the length or alignment of text. Only keep the styles when it leaves the text intact.
 		styles = if broadcast == text then styles else nil,
+		bannerStyle = if bannerStyle == Config.AdminBannerStyle then bannerStyle else nil,
+		senderId = if bannerStyle == Config.AdminBannerStyle then player.UserId else nil,
 	}
 	if #HttpService:JSONEncode(payload) > 1024 then
 		sending = false

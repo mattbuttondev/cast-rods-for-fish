@@ -8,13 +8,15 @@
 		Donator   Data.robuxDonated > 0
 		OG        a redeemed code (Configs.Codes) with Title = "OG"
 
-	Configs.Titles.Priority picks one title when several apply. Codes / Donations call
+	The chosen id is also set as the player's "Title" attribute, which Controllers/ChatTitles
+	turns into a chat prefix. Configs.Titles.Priority supplies the automatic choice. Codes / Donations call
 	Shared.Refresh(player) after changing the data; the data Changed events also repaint it.
 ]]
 
 local Local = {}
 local Shared = {}
 
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterPlayer = game:GetService("StarterPlayer")
@@ -22,6 +24,7 @@ local StarterPlayer = game:GetService("StarterPlayer")
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local Configs = ReplicatedStorage:WaitForChild("Configs")
 local Titles = require(Configs:WaitForChild("Titles"))
+local Leaderboards = require(Configs:WaitForChild("Leaderboards"))
 local Codes = require(game:GetService("ServerStorage"):WaitForChild("RedeemCodes"))
 local Admin = require(Configs:WaitForChild("Admin"))
 
@@ -29,6 +32,7 @@ local GUI_NAME = "OverheadGui"
 local FONT = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold)
 
 local guis: { [Player]: BillboardGui } = {}
+local ranksByBoard: { [string]: { [number]: number } } = {}
 
 function Local.Label(name: string, order: number): TextLabel
 	local label = Instance.new("TextLabel")
@@ -87,12 +91,7 @@ function Local.Build(player: Player): BillboardGui
 	return gui
 end
 
--- Configs.Titles id the player shows, or nil for username only.
-function Shared.TitleFor(player: Player): string?
-	local data = Data.server[player]
-	if not data then
-		return nil
-	end
+function Local.EarnedTitles(player: Player, data): { [string]: boolean }
 	local earned: { [string]: boolean } = {}
 	local donated = data.robuxDonated()
 	if typeof(donated) == "number" and donated > 0 then
@@ -109,21 +108,69 @@ function Shared.TitleFor(player: Player): string?
 	end
 	-- Owner is reserved for the configured account, regardless of any earned titles.
 	earned.Owner = Admin.IsAdmin(player) and data.showOwnerTitle() ~= false
-	for _, id in Titles.Priority do
-		if earned[id] and Titles.Titles[id] then
-			return id
+	return earned
+end
+
+function Local.UnlockedTitles(player: Player, data): { string }
+	local earned = Local.EarnedTitles(player, data)
+	local unlocked = {}
+	for _, title in Titles.Priority do
+		if earned[title] and Titles.Titles[title] then
+			table.insert(unlocked, title)
 		end
 	end
-	return nil
+
+	local placements = {}
+	for order, board in Leaderboards.Boards do
+		local ranks = ranksByBoard[board.Id]
+		local rank = ranks and ranks[player.UserId]
+		if rank then
+			table.insert(placements, { rank = rank, order = order, id = Titles.LeaderboardTitles[board.Id][rank] })
+		end
+	end
+	table.sort(placements, function(a, b)
+		if a.rank == b.rank then
+			return a.order < b.order
+		end
+		return a.rank < b.rank
+	end)
+	local ownerOffset = if unlocked[1] == "Owner" then 1 else 0
+	for index, placement in placements do
+		table.insert(unlocked, ownerOffset + index, placement.id)
+	end
+	return unlocked
+end
+
+function Shared.CanSelectTitle(player: Player, selection: string): boolean
+	local data = Data.server[player]
+	if not data then
+		return false
+	end
+	if selection == Titles.Automatic or selection == Titles.None then
+		return true
+	end
+	return Titles.ResolveSelection(Local.UnlockedTitles(player, data), selection) ~= nil
 end
 
 function Local.Paint(player: Player)
+	local data = Data.server[player]
+	local unlocked = {}
+	local id: string? = nil
+	if data then
+		unlocked = Local.UnlockedTitles(player, data)
+		local selection = data.selectedTitle()
+		if selection ~= Titles.None then
+			id = Titles.ResolveSelection(unlocked, selection) or unlocked[1]
+		end
+	end
+	player:SetAttribute("UnlockedTitles", if data then table.concat(unlocked, ",") else nil)
+	-- Controllers/ChatTitles reads this to prefix the player's chat messages.
+	player:SetAttribute("Title", id)
 	local gui = guis[player]
 	if not (gui and gui.Parent) then
 		return
 	end
 	local title = gui.Frame:FindFirstChild("TitleLabel") :: TextLabel
-	local id = Shared.TitleFor(player)
 	local config = id and Titles.Titles[id]
 	if config then
 		title.Text = config.Name
@@ -134,6 +181,36 @@ function Local.Paint(player: Player)
 		title.Visible = true
 	else
 		title.Visible = false
+	end
+end
+
+-- Consume the same ordered snapshot as the board. An empty snapshot revokes all
+-- titles for that board. A failed leaderboard read leaves the previous snapshot in place.
+function Local.UpdateRankings(boardId: string, attribute: string)
+	local raw = ReplicatedStorage:GetAttribute(attribute)
+	if typeof(raw) ~= "string" then
+		return
+	end
+	local ok, entries = pcall(HttpService.JSONDecode, HttpService, raw)
+	if not ok or typeof(entries) ~= "table" then
+		return
+	end
+	local ranks = {}
+	for rank, entry in ipairs(entries) do
+		if rank > Leaderboards.Rows then
+			break
+		end
+		if typeof(entry) == "table" and typeof(entry.userId) == "number" then
+			ranks[entry.userId] = rank
+		end
+	end
+	local previous = ranksByBoard[boardId] or {}
+	ranksByBoard[boardId] = ranks
+	for _, player in Players:GetPlayers() do
+		local userId = player.UserId
+		if previous[userId] ~= ranks[userId] then
+			Local.Paint(player)
+		end
 	end
 end
 
@@ -184,6 +261,9 @@ function Local.OnPlayer(player: Player)
 		if not data then
 			return
 		end
+		data.selectedTitle.Changed(function()
+			Local.Paint(player)
+		end)
 		data.robuxDonated.Changed(function()
 			Local.Paint(player)
 		end)
@@ -202,6 +282,14 @@ end
 function Shared.OnStart()
 	StarterPlayer.NameDisplayDistance = 0
 	StarterPlayer.HealthDisplayDistance = 0
+	for _, board in Leaderboards.Boards do
+		local boardId = board.Id
+		local attribute = Leaderboards.Attribute(boardId)
+		ReplicatedStorage:GetAttributeChangedSignal(attribute):Connect(function()
+			Local.UpdateRankings(boardId, attribute)
+		end)
+		Local.UpdateRankings(boardId, attribute)
+	end
 	Players.PlayerAdded:Connect(Local.OnPlayer)
 	Players.PlayerRemoving:Connect(function(player)
 		guis[player] = nil

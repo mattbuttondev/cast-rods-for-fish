@@ -216,7 +216,7 @@ function Local.WatchMenus()
 		end
 	end
 	for _, name in {
-		"IndexFrame", "PlotFrame", "SellFrame", "FoodShopFrame", "SettingsFrame", "ShopFrame",
+		"IndexFrame", "PlotFrame", "SellFrame", "FishingShopFrame", "SettingsFrame", "ShopFrame",
 		"SupportFrame", "PowerFrame", "LevellingFrame", "SuperLuckyCastDetailsFrame",
 	} do
 		watch(MainGuiLayout.Menu(mainGui, name))

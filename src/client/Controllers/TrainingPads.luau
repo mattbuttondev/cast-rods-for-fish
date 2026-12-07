@@ -123,6 +123,7 @@ function Local.StartLoop(character: Model, target: Vector3)
 			local landed: boolean? = nil
 			caster:cast(target, {
 				music = false, -- no cast music on the pads
+				defaultStyle = true, -- the normal cast here, whatever rod is equipped (FishingCastStyles)
 				onDone = function(ok)
 					landed = ok
 				end,

@@ -2,11 +2,13 @@
   "name": "Cast Rods For Fish",
   "tree": {
     "$className": "DataModel",
-
     "ReplicatedStorage": {
       "$className": "ReplicatedStorage",
       "$ignoreUnknownInstances": true,
       "$path": "src/shared",
+      "ChatAnnouncement": {
+        "$className": "RemoteEvent"
+      },
       "Packages": {
         "$className": "Folder",
         "$ignoreUnknownInstances": true,
@@ -14,17 +16,845 @@
           "$className": "Folder",
           "$ignoreUnknownInstances": true,
           "SatchelLoader": {
-            "$className": "Script",
             "$ignoreUnknownInstances": true,
             "Satchel": {
-              "$className": "ModuleScript",
               "$ignoreUnknownInstances": true,
               "Packages": {
                 "$className": "Folder",
                 "$ignoreUnknownInstances": true,
                 "satchel": {
                   "$path": "src/studio/satchel.luau",
-                  "$ignoreUnknownInstances": true
+                  "$ignoreUnknownInstances": true,
+                  "Attribution": {
+                    "$ignoreUnknownInstances": true,
+                    "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/satchel/Attribution.luau"
+                  }
+                },
+                "_Index": {
+                  "$className": "Folder",
+                  "$ignoreUnknownInstances": true,
+                  "1foreverhd_topbarplus@3.4.0": {
+                    "$className": "Folder",
+                    "$ignoreUnknownInstances": true,
+                    "topbarplus": {
+                      "$ignoreUnknownInstances": true,
+                      "Attribute": {
+                        "$ignoreUnknownInstances": true,
+                        "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Attribute.luau"
+                      },
+                      "Elements": {
+                        "$className": "Folder",
+                        "$ignoreUnknownInstances": true,
+                        "Caption": {
+                          "$ignoreUnknownInstances": true,
+                          "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Elements/Caption.luau"
+                        },
+                        "Container": {
+                          "$ignoreUnknownInstances": true,
+                          "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Elements/Container.luau"
+                        },
+                        "Dropdown": {
+                          "$ignoreUnknownInstances": true,
+                          "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Elements/Dropdown.luau"
+                        },
+                        "Indicator": {
+                          "$ignoreUnknownInstances": true,
+                          "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Elements/Indicator.luau"
+                        },
+                        "Menu": {
+                          "$ignoreUnknownInstances": true,
+                          "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Elements/Menu.luau"
+                        },
+                        "Notice": {
+                          "$ignoreUnknownInstances": true,
+                          "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Elements/Notice.luau"
+                        },
+                        "Selection": {
+                          "$ignoreUnknownInstances": true,
+                          "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Elements/Selection.luau"
+                        },
+                        "Widget": {
+                          "$ignoreUnknownInstances": true,
+                          "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Elements/Widget.luau"
+                        }
+                      },
+                      "Features": {
+                        "$className": "Folder",
+                        "$ignoreUnknownInstances": true,
+                        "Gamepad": {
+                          "$ignoreUnknownInstances": true,
+                          "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Features/Gamepad.luau"
+                        },
+                        "Overflow": {
+                          "$ignoreUnknownInstances": true,
+                          "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Features/Overflow.luau"
+                        },
+                        "Themes": {
+                          "$ignoreUnknownInstances": true,
+                          "Classic": {
+                            "$ignoreUnknownInstances": true,
+                            "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Features/Themes/Classic.luau"
+                          },
+                          "Default": {
+                            "$ignoreUnknownInstances": true,
+                            "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Features/Themes/Default.luau"
+                          },
+                          "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Features/Themes.luau"
+                        }
+                      },
+                      "Packages": {
+                        "$className": "Folder",
+                        "$ignoreUnknownInstances": true,
+                        "GoodSignal": {
+                          "$ignoreUnknownInstances": true,
+                          "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Packages/GoodSignal.luau"
+                        },
+                        "Janitor": {
+                          "$ignoreUnknownInstances": true,
+                          "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Packages/Janitor.luau"
+                        }
+                      },
+                      "Reference": {
+                        "$ignoreUnknownInstances": true,
+                        "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Reference.luau"
+                      },
+                      "Types": {
+                        "$ignoreUnknownInstances": true,
+                        "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Types.luau"
+                      },
+                      "Utility": {
+                        "$ignoreUnknownInstances": true,
+                        "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/Utility.luau"
+                      },
+                      "VERSION": {
+                        "$ignoreUnknownInstances": true,
+                        "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus/VERSION.luau"
+                      },
+                      "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/_Index/1foreverhd_topbarplus@3.4.0/topbarplus.luau"
+                    }
+                  }
+                },
+                "topbarplus": {
+                  "$ignoreUnknownInstances": true,
+                  "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel/Packages/topbarplus.luau"
+                }
+              },
+              "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader/Satchel.luau"
+            },
+            "$path": "src/studio/ReplicatedStorage/Packages/Satchel/SatchelLoader.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        },
+        "_Index": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true,
+          "leifstout_dataservicetyped@1.0.5": {
+            "$className": "Folder",
+            "$ignoreUnknownInstances": true,
+            "dataservicetyped": {
+              "$ignoreUnknownInstances": true,
+              "DataServiceClient": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ReplicatedStorage/Packages/_Index/leifstout_dataservicetyped@1.0.5/dataservicetyped/DataServiceClient.luau"
+              },
+              "DataServiceServer": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ReplicatedStorage/Packages/_Index/leifstout_dataservicetyped@1.0.5/dataservicetyped/DataServiceServer.luau"
+              },
+              "DataServiceUtils": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ReplicatedStorage/Packages/_Index/leifstout_dataservicetyped@1.0.5/dataservicetyped/DataServiceUtils.luau"
+              },
+              "Value": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ReplicatedStorage/Packages/_Index/leifstout_dataservicetyped@1.0.5/dataservicetyped/Value.luau"
+              },
+              "$path": "src/studio/ReplicatedStorage/Packages/_Index/leifstout_dataservicetyped@1.0.5/dataservicetyped.luau"
+            },
+            "Networker": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ReplicatedStorage/Packages/_Index/leifstout_dataservicetyped@1.0.5/Networker.luau"
+            },
+            "ProfileStore": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ReplicatedStorage/Packages/_Index/leifstout_dataservicetyped@1.0.5/ProfileStore.luau"
+            },
+            "Signal": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ReplicatedStorage/Packages/_Index/leifstout_dataservicetyped@1.0.5/Signal.luau"
+            }
+          },
+          "leifstout_networker@0.3.1": {
+            "$className": "Folder",
+            "$ignoreUnknownInstances": true,
+            "networker": {
+              "$ignoreUnknownInstances": true,
+              "NetworkerClient": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ReplicatedStorage/Packages/_Index/leifstout_networker@0.3.1/networker/NetworkerClient.luau"
+              },
+              "NetworkerServer": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ReplicatedStorage/Packages/_Index/leifstout_networker@0.3.1/networker/NetworkerServer.luau"
+              },
+              "NetworkerUtils": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ReplicatedStorage/Packages/_Index/leifstout_networker@0.3.1/networker/NetworkerUtils.luau"
+              },
+              "$path": "src/studio/ReplicatedStorage/Packages/_Index/leifstout_networker@0.3.1/networker.luau"
+            },
+            "Signal": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ReplicatedStorage/Packages/_Index/leifstout_networker@0.3.1/Signal.luau"
+            }
+          },
+          "lm-loleris_profilestore@1.0.3": {
+            "$className": "Folder",
+            "$ignoreUnknownInstances": true,
+            "profilestore": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ReplicatedStorage/Packages/_Index/lm-loleris_profilestore@1.0.3/profilestore.luau"
+            }
+          },
+          "sleitnick_signal@2.0.3": {
+            "$className": "Folder",
+            "$ignoreUnknownInstances": true,
+            "signal": {
+              "$ignoreUnknownInstances": true,
+              "init.test": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ReplicatedStorage/Packages/_Index/sleitnick_signal@2.0.3/signal/init.test.luau"
+              },
+              "wally": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ReplicatedStorage/Packages/_Index/sleitnick_signal@2.0.3/signal/wally.luau"
+              },
+              "$path": "src/studio/ReplicatedStorage/Packages/_Index/sleitnick_signal@2.0.3/signal.luau"
+            }
+          }
+        },
+        "DataServiceTyped": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ReplicatedStorage/Packages/DataServiceTyped.luau"
+        }
+      },
+      "IncompletePackages": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "Satchel": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true,
+          "SatchelLoader": {
+            "$ignoreUnknownInstances": true,
+            "Satchel": {
+              "$ignoreUnknownInstances": true,
+              "Packages": {
+                "$className": "Folder",
+                "$ignoreUnknownInstances": true,
+                "satchel": {
+                  "$ignoreUnknownInstances": true,
+                  "$path": "src/studio/ReplicatedStorage/IncompletePackages/Satchel/SatchelLoader/Satchel/Packages/satchel.luau"
+                }
+              },
+              "$path": "src/studio/ReplicatedStorage/IncompletePackages/Satchel/SatchelLoader/Satchel.luau"
+            },
+            "$path": "src/studio/ReplicatedStorage/IncompletePackages/Satchel/SatchelLoader.server.luau"
+          }
+        }
+      },
+      "Remotes": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "SetHeldCreature": {
+          "$className": "RemoteEvent",
+          "$properties": {
+            "Sandboxed": true
+          }
+        },
+        "WarmHeldCreatures": {
+          "$className": "RemoteEvent",
+          "$properties": {
+            "Sandboxed": true
+          }
+        }
+      }
+    },
+    "ServerScriptService": {
+      "$path": "src/server"
+    },
+    "ServerStorage": {
+      "$className": "ServerStorage",
+      "$ignoreUnknownInstances": true,
+      "RedeemCodes": {
+        "$path": "src/studio/RedeemCodes.luau"
+      },
+      "TempGuis": {
+        "$path": "src/temp"
+      },
+      "CreatureBackups": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "AtlanteanGuardian_Lobby_PreScale": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "GuardianIdle": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/CreatureBackups/AtlanteanGuardian_Lobby_PreScale/GuardianIdle.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        },
+        "KrakenLord_generated_draft": {
+          "$className": "ProceduralModel",
+          "$ignoreUnknownInstances": true,
+          "ProceduralGeneration": {
+            "$ignoreUnknownInstances": true,
+            "Dependencies": {
+              "$className": "Folder",
+              "$ignoreUnknownInstances": true,
+              "ConstructiveSolidGeometry": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ServerStorage/CreatureBackups/KrakenLord_generated_draft/ProceduralGeneration/Dependencies/ConstructiveSolidGeometry.luau"
+              },
+              "GeometryPrimitives": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ServerStorage/CreatureBackups/KrakenLord_generated_draft/ProceduralGeneration/Dependencies/GeometryPrimitives.luau"
+              },
+              "MathUtils": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ServerStorage/CreatureBackups/KrakenLord_generated_draft/ProceduralGeneration/Dependencies/MathUtils.luau"
+              },
+              "SmartObject": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ServerStorage/CreatureBackups/KrakenLord_generated_draft/ProceduralGeneration/Dependencies/SmartObject.luau"
+              }
+            },
+            "$path": "src/studio/ServerStorage/CreatureBackups/KrakenLord_generated_draft/ProceduralGeneration.luau"
+          }
+        },
+        "ZFight_2026-11-24": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true,
+          "Fish": {
+            "$className": "Folder",
+            "$ignoreUnknownInstances": true,
+            "Lilyfin": {
+              "$className": "Model",
+              "$ignoreUnknownInstances": true,
+              "SwimAnimation": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ServerStorage/CreatureBackups/ZFight_2026-11-24/Fish/Lilyfin/SwimAnimation.server.luau",
+                "$properties": {
+                  "RunContext": "Client"
+                }
+              }
+            },
+            "LotusKoi": {
+              "$className": "Model",
+              "$ignoreUnknownInstances": true,
+              "SwimAnimation": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ServerStorage/CreatureBackups/ZFight_2026-11-24/Fish/LotusKoi/SwimAnimation.server.luau",
+                "$properties": {
+                  "RunContext": "Client"
+                }
+              }
+            },
+            "Ripplefin": {
+              "$className": "Model",
+              "$ignoreUnknownInstances": true,
+              "SwimAnimation": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ServerStorage/CreatureBackups/ZFight_2026-11-24/Fish/Ripplefin/SwimAnimation.server.luau",
+                "$properties": {
+                  "RunContext": "Client"
+                }
+              }
+            },
+            "Tadpole": {
+              "$className": "Model",
+              "$ignoreUnknownInstances": true,
+              "SwimAnimation": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/ServerStorage/CreatureBackups/ZFight_2026-11-24/Fish/Tadpole/SwimAnimation.server.luau",
+                "$properties": {
+                  "RunContext": "Client"
+                }
+              }
+            }
+          }
+        }
+      },
+      "CreatureGallery_2026-11-30": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "Fish": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true,
+          "AtlanteanGuardian": {
+            "$className": "Model",
+            "$ignoreUnknownInstances": true,
+            "GuardianIdle": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ServerStorage/CreatureGallery_2026-11-30/Fish/AtlanteanGuardian/GuardianIdle.server.luau",
+              "$properties": {
+                "RunContext": "Client"
+              }
+            }
+          },
+          "Bubblebelly": {
+            "$className": "Model",
+            "$ignoreUnknownInstances": true,
+            "SwimAnimation": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ServerStorage/CreatureGallery_2026-11-30/Fish/Bubblebelly/SwimAnimation.server.luau",
+              "$properties": {
+                "RunContext": "Client"
+              }
+            }
+          },
+          "Lilyfin": {
+            "$className": "Model",
+            "$ignoreUnknownInstances": true,
+            "SwimAnimation": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ServerStorage/CreatureGallery_2026-11-30/Fish/Lilyfin/SwimAnimation.server.luau",
+              "$properties": {
+                "RunContext": "Client"
+              }
+            }
+          },
+          "LotusKoi": {
+            "$className": "Model",
+            "$ignoreUnknownInstances": true,
+            "SwimAnimation": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ServerStorage/CreatureGallery_2026-11-30/Fish/LotusKoi/SwimAnimation.server.luau",
+              "$properties": {
+                "RunContext": "Client"
+              }
+            }
+          },
+          "Ripplefin": {
+            "$className": "Model",
+            "$ignoreUnknownInstances": true,
+            "SwimAnimation": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ServerStorage/CreatureGallery_2026-11-30/Fish/Ripplefin/SwimAnimation.server.luau",
+              "$properties": {
+                "RunContext": "Client"
+              }
+            }
+          },
+          "Tadpole": {
+            "$className": "Model",
+            "$ignoreUnknownInstances": true,
+            "SwimAnimation": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ServerStorage/CreatureGallery_2026-11-30/Fish/Tadpole/SwimAnimation.server.luau",
+              "$properties": {
+                "RunContext": "Client"
+              }
+            }
+          }
+        },
+        "OldFish": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true,
+          "Angelfish": {
+            "$className": "Model",
+            "$ignoreUnknownInstances": true,
+            "SwimAnimation": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ServerStorage/CreatureGallery_2026-11-30/OldFish/Angelfish/SwimAnimation.server.luau",
+              "$properties": {
+                "RunContext": "Client"
+              }
+            }
+          },
+          "BlueTang": {
+            "$className": "Model",
+            "$ignoreUnknownInstances": true,
+            "SwimAnimation": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ServerStorage/CreatureGallery_2026-11-30/OldFish/BlueTang/SwimAnimation.server.luau",
+              "$properties": {
+                "RunContext": "Client"
+              }
+            }
+          },
+          "Clownfish": {
+            "$className": "Model",
+            "$ignoreUnknownInstances": true,
+            "SwimAnimation": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ServerStorage/CreatureGallery_2026-11-30/OldFish/Clownfish/SwimAnimation.server.luau",
+              "$properties": {
+                "RunContext": "Client"
+              }
+            }
+          },
+          "Dolphin": {
+            "$className": "Model",
+            "$ignoreUnknownInstances": true,
+            "SwimAnimation": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ServerStorage/CreatureGallery_2026-11-30/OldFish/Dolphin/SwimAnimation.server.luau",
+              "$properties": {
+                "RunContext": "Client"
+              }
+            }
+          },
+          "Orca": {
+            "$className": "Model",
+            "$ignoreUnknownInstances": true,
+            "SwimAnimation": {
+              "$ignoreUnknownInstances": true,
+              "$path": "src/studio/ServerStorage/CreatureGallery_2026-11-30/OldFish/Orca/SwimAnimation.server.luau",
+              "$properties": {
+                "RunContext": "Client"
+              }
+            }
+          }
+        }
+      },
+      "DesignPass_2026-11-16": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "Ripplefin_Lobby": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "SwimAnimation": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/DesignPass_2026-11-16/Ripplefin_Lobby/SwimAnimation.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        }
+      },
+      "DevTools": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "CyberVoxelKit": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/CyberVoxelKit.luau"
+        },
+        "PropKit": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/PropKit.luau"
+        },
+        "WallDressingBuilder": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/WallDressingBuilder.luau"
+        },
+        "ZFightKit": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/ZFightKit.luau"
+        },
+        "CreatureVoxelKit": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/CreatureVoxelKit.luau"
+        },
+        "CreatureAudit": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/CreatureAudit.luau"
+        },
+        "RedesignPreview": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/RedesignPreview.luau"
+        },
+        "CreaturePartKit": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/CreaturePartKit.luau"
+        },
+        "BuildMoonDragon": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/BuildMoonDragon.luau"
+        },
+        "BuildParrotwing": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/BuildParrotwing.luau"
+        }
+      },
+      "FishingClient_BeforeReveal": {
+        "$ignoreUnknownInstances": true,
+        "$path": "src/studio/ServerStorage/FishingClient_BeforeReveal.luau"
+      },
+      "LobbyFishBackup_PreRarity_2026-11-24": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "AtlanteanGuardian": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "GuardianIdle": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/LobbyFishBackup_PreRarity_2026-11-24/AtlanteanGuardian/GuardianIdle.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        },
+        "Bubblebelly": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "SwimAnimation": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/LobbyFishBackup_PreRarity_2026-11-24/Bubblebelly/SwimAnimation.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        },
+        "Lilyfin": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "SwimAnimation": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/LobbyFishBackup_PreRarity_2026-11-24/Lilyfin/SwimAnimation.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        },
+        "LotusKoi": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "SwimAnimation": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/LobbyFishBackup_PreRarity_2026-11-24/LotusKoi/SwimAnimation.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        },
+        "Ripplefin": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "SwimAnimation": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/LobbyFishBackup_PreRarity_2026-11-24/Ripplefin/SwimAnimation.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        },
+        "Tadpole": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "SwimAnimation": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/LobbyFishBackup_PreRarity_2026-11-24/Tadpole/SwimAnimation.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        }
+      },
+      "LobbyFishBackup_PreResize_2026-11-24": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "AtlanteanGuardian": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "GuardianIdle": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/LobbyFishBackup_PreResize_2026-11-24/AtlanteanGuardian/GuardianIdle.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        },
+        "Bubblebelly": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "SwimAnimation": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/LobbyFishBackup_PreResize_2026-11-24/Bubblebelly/SwimAnimation.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        },
+        "Lilyfin": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "SwimAnimation": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/LobbyFishBackup_PreResize_2026-11-24/Lilyfin/SwimAnimation.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        },
+        "LotusKoi": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "SwimAnimation": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/LobbyFishBackup_PreResize_2026-11-24/LotusKoi/SwimAnimation.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        },
+        "Ripplefin": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "SwimAnimation": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/LobbyFishBackup_PreResize_2026-11-24/Ripplefin/SwimAnimation.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        },
+        "Tadpole": {
+          "$className": "Model",
+          "$ignoreUnknownInstances": true,
+          "SwimAnimation": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/LobbyFishBackup_PreResize_2026-11-24/Tadpole/SwimAnimation.server.luau",
+            "$properties": {
+              "RunContext": "Client"
+            }
+          }
+        }
+      },
+      "LunarLagoonBackup_2026-12-04": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "Decorations": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true,
+          "FloatAnimator": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/LunarLagoonBackup_2026-12-04/Decorations/FloatAnimator.server.luau"
+          }
+        },
+        "PropKit_before": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/LunarLagoonBackup_2026-12-04/PropKit_before.luau"
+        }
+      },
+      "SatchelBackups": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "satchel_BeforeCreatureIcon_2026-11-24": {
+          "$ignoreUnknownInstances": true,
+          "Attribution": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/SatchelBackups/satchel_BeforeCreatureIcon_2026-11-24/Attribution.luau"
+          },
+          "$path": "src/studio/ServerStorage/SatchelBackups/satchel_BeforeCreatureIcon_2026-11-24.luau"
+        },
+        "satchel_BeforeNumberFormat_2026-11-28": {
+          "$ignoreUnknownInstances": true,
+          "Attribution": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/SatchelBackups/satchel_BeforeNumberFormat_2026-11-28/Attribution.luau"
+          },
+          "$path": "src/studio/ServerStorage/SatchelBackups/satchel_BeforeNumberFormat_2026-11-28.luau"
+        },
+        "satchel_BeforePrependCatch_2026-11-24": {
+          "$ignoreUnknownInstances": true,
+          "Attribution": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/SatchelBackups/satchel_BeforePrependCatch_2026-11-24/Attribution.luau"
+          },
+          "$path": "src/studio/ServerStorage/SatchelBackups/satchel_BeforePrependCatch_2026-11-24.luau"
+        },
+        "satchel_BeforeScreenScale_2026-11-24": {
+          "$ignoreUnknownInstances": true,
+          "Attribution": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/SatchelBackups/satchel_BeforeScreenScale_2026-11-24/Attribution.luau"
+          },
+          "$path": "src/studio/ServerStorage/SatchelBackups/satchel_BeforeScreenScale_2026-11-24.luau"
+        },
+        "satchel_BeforeVariants_2026-11-24": {
+          "$ignoreUnknownInstances": true,
+          "Attribution": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/ServerStorage/SatchelBackups/satchel_BeforeVariants_2026-11-24/Attribution.luau"
+          },
+          "$path": "src/studio/ServerStorage/SatchelBackups/satchel_BeforeVariants_2026-11-24.luau"
+        }
+      },
+      "VoxelKit": {
+        "$ignoreUnknownInstances": true,
+        "$path": "src/studio/ServerStorage/VoxelKit.luau"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "$path": "src/client"
+      }
+    },
+    "StarterGui": {
+      "$className": "StarterGui",
+      "$ignoreUnknownInstances": true,
+      "MainGui": {
+        "$className": "ScreenGui",
+        "$ignoreUnknownInstances": true,
+        "OldMessageFrame": {
+          "$className": "Frame",
+          "$ignoreUnknownInstances": true,
+          "GenericMessage": {
+            "$className": "Frame",
+            "$ignoreUnknownInstances": true,
+            "Message": {
+              "$className": "TextLabel",
+              "$ignoreUnknownInstances": true,
+              "ResponsiveTextSize": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/StarterGui/MainGui/OldMessageFrame/GenericMessage/Message/ResponsiveTextSize.client.luau"
+              }
+            }
+          }
+        }
+      },
+      "MainHud": {
+        "$className": "ScreenGui",
+        "$ignoreUnknownInstances": true,
+        "HudController": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/StarterGui/MainHud/HudController.client.luau"
+        }
+      },
+      "MessagesGui": {
+        "$className": "ScreenGui",
+        "$ignoreUnknownInstances": true,
+        "MessageFrame": {
+          "$className": "Frame",
+          "$ignoreUnknownInstances": true,
+          "GenericMessage": {
+            "$className": "Frame",
+            "$ignoreUnknownInstances": true,
+            "Message": {
+              "$className": "TextLabel",
+              "$ignoreUnknownInstances": true,
+              "ResponsiveTextSize": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/StarterGui/MessagesGui/MessageFrame/GenericMessage/Message/ResponsiveTextSize.client.luau"
+              }
+            }
+          },
+          "AdminMessage": {
+            "$className": "Frame",
+            "$ignoreUnknownInstances": true,
+            "Frame": {
+              "$className": "Frame",
+              "$ignoreUnknownInstances": true,
+              "Message": {
+                "$className": "TextLabel",
+                "$ignoreUnknownInstances": true,
+                "ScaleTextToRow": {
+                  "$ignoreUnknownInstances": true,
+                  "$path": "src/studio/StarterGui/MessagesGui/MessageFrame/AdminMessage/Frame/Message/ScaleTextToRow.client.luau"
                 }
               }
             }
@@ -32,22 +862,67 @@
         }
       }
     },
-
-    "ServerScriptService": {
-      "$path": "src/server"
-    },
-
-    "ServerStorage": {
-      "$className": "ServerStorage",
+    "TestService": {
+      "$className": "TestService",
       "$ignoreUnknownInstances": true,
-      "RedeemCodes": {
-        "$path": "src/studio/RedeemCodes.luau"
+      "RobloxLSP_Settings": {
+        "$ignoreUnknownInstances": true,
+        "$path": "src/studio/TestService/RobloxLSP_Settings.luau"
       }
     },
-
-    "StarterPlayer": {
-      "StarterPlayerScripts": {
-        "$path": "src/client"
+    "Workspace": {
+      "$className": "Workspace",
+      "$ignoreUnknownInstances": true,
+      "World": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "Stages": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true,
+          "Future Falls (Stage 12)": {
+            "$className": "Folder",
+            "$ignoreUnknownInstances": true,
+            "Decorations": {
+              "$className": "Folder",
+              "$ignoreUnknownInstances": true,
+              "FallsAnimator": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/Workspace/World/Stages/Future Falls (Stage 12)/Decorations/FallsAnimator.server.luau",
+                "$properties": {
+                  "RunContext": "Client"
+                }
+              },
+              "FloatAnimator": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/Workspace/World/Stages/Future Falls (Stage 12)/Decorations/FloatAnimator.server.luau"
+              }
+            }
+          },
+          "Lunar Lagoon (Stage 11)": {
+            "$className": "Folder",
+            "$ignoreUnknownInstances": true,
+            "Decorations": {
+              "$className": "Folder",
+              "$ignoreUnknownInstances": true,
+              "FloatAnimator": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/Workspace/World/Stages/Lunar Lagoon (Stage 11)/Decorations/FloatAnimator.server.luau"
+              }
+            }
+          },
+          "The Abyss (Stage 10)": {
+            "$className": "Folder",
+            "$ignoreUnknownInstances": true,
+            "Decorations": {
+              "$className": "Folder",
+              "$ignoreUnknownInstances": true,
+              "FloatAnimator": {
+                "$ignoreUnknownInstances": true,
+                "$path": "src/studio/Workspace/World/Stages/The Abyss (Stage 10)/Decorations/FloatAnimator.server.luau"
+              }
+            }
+          }
+        }
       }
     }
   }

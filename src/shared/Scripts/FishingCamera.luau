@@ -13,6 +13,7 @@
 	local cam = FishingCamera.New(frame, character)
 	cam:Start()
 	cam:PlayPath(clickTime)   -- follows CAST_PATH, timed from the click
+	cam:PlayPath(clickTime, 1, path) -- or a cast style's own path (same key format, optional roll)
 	cam:Chase(function() return bobberPosition end)
 	cam:Hold(landingPosition)
 	cam:Pov(route, getBobber, duration, beatPeriod)
@@ -61,6 +62,8 @@ local CATCH_SHOT = {
 	minDistance = 11,
 	maxDistance = 34, -- further than this (a huge catch) and it widens the lens instead
 	maxFov = 80,
+	blockedMaxFov = 105,
+	clearance = 1.5, -- keep the lens and its near plane clear of scenery during the reveal
 	margin = 1.3, -- studs of room around everything in frame
 	playerLow = -3.3, -- feet, relative to the root
 	playerHigh = 2.6, -- top of the head
@@ -75,18 +78,25 @@ local CATCH_SHOT = {
 Shared.__index = Shared
 
 -- Catmull-Rom tangents (zero at the ends) for smooth Hermite motion through the path.
+-- `roll` (degrees, optional, + tilts the horizon clockwise) is a dutch angle.
+-- `cut` (optional) on a key: a hard cut. The camera holds the key before it, then jumps to this
+-- one at its time; the moves either side of the cut ease in and out on their own.
 function Local.PathTangents(path)
 	for i, key in path do
-		if i == 1 or i == #path then
-			key.mPos, key.mLook, key.mFov = Vector3.zero, Vector3.zero, 0
+		key.roll = key.roll or 0
+		local nextKey = path[i + 1]
+		if i == 1 or i == #path or key.cut or (nextKey and nextKey.cut) then
+			key.mPos, key.mLook, key.mFov, key.mRoll = Vector3.zero, Vector3.zero, 0, 0
 		else
 			local prev, nxt = path[i - 1], path[i + 1]
 			local span = nxt.t - prev.t
 			key.mPos = (nxt.pos - prev.pos) / span
 			key.mLook = (nxt.look - prev.look) / span
 			key.mFov = (nxt.fov - prev.fov) / span
+			key.mRoll = ((nxt.roll or 0) - (prev.roll or 0)) / span
 		end
 	end
+	path.prepared = true
 end
 Local.PathTangents(CAST_PATH)
 
@@ -102,15 +112,17 @@ end
 
 function Local.SamplePath(path, t: number)
 	if t <= path[1].t then
-		return path[1].pos, path[1].look, path[1].fov
+		return path[1].pos, path[1].look, path[1].fov, path[1].roll
 	end
 	local last = path[#path]
 	if t >= last.t then
-		return last.pos, last.look, last.fov
+		return last.pos, last.look, last.fov, last.roll
 	end
 	for i = 1, #path - 1 do
 		local a, b = path[i], path[i + 1]
-		if t < b.t then
+		if t < b.t and b.cut then
+			return a.pos, a.look, a.fov, a.roll
+		elseif t < b.t then
 			local h = b.t - a.t
 			local s = (t - a.t) / h
 			local s2, s3 = s * s, s * s * s
@@ -118,10 +130,11 @@ function Local.SamplePath(path, t: number)
 			local h01, h11 = -2 * s3 + 3 * s2, (s3 - s2) * h
 			return a.pos * h00 + a.mPos * h10 + b.pos * h01 + b.mPos * h11,
 				a.look * h00 + a.mLook * h10 + b.look * h01 + b.mLook * h11,
-				a.fov * h00 + a.mFov * h10 + b.fov * h01 + b.mFov * h11
+				a.fov * h00 + a.mFov * h10 + b.fov * h01 + b.mFov * h11,
+				a.roll * h00 + a.mRoll * h10 + b.roll * h01 + b.mRoll * h11
 		end
 	end
-	return last.pos, last.look, last.fov
+	return last.pos, last.look, last.fov, last.roll
 end
 
 function Shared.New(frame: CFrame, character: Model?)
@@ -145,9 +158,15 @@ function Shared:Start()
 end
 
 -- Follow CAST_PATH, timed from `startClock` (an os.clock() value, normally the click).
-function Shared:PlayPath(startClock: number)
+-- `scale` < 1 plays it faster (a quicker cast). `path` replaces CAST_PATH (a cast style's own).
+function Shared:PlayPath(startClock: number, scale: number?, path: { any }?)
+	if path and not path.prepared then
+		Local.PathTangents(path)
+	end
 	self.mode = "path"
+	self.path = path or CAST_PATH
 	self.pathStart = startClock
+	self.pathScale = scale or 1
 	self:_Update(0)
 end
 
@@ -213,11 +232,34 @@ function Shared:_OpenSide(): number
 end
 
 -- Keeps scenery from blocking the view: pull the camera in front of anything in the way.
-function Shared:_Unblock(position: Vector3, look: Vector3): Vector3
+function Shared:_Unblock(position: Vector3, look: Vector3, clearance: number?): Vector3
 	local offset = position - look
-	local result = workspace:Raycast(look, offset, self.rayParams)
+	local distance = offset.Magnitude
+	if distance < 1e-3 then
+		return position
+	end
+	local function cast(): RaycastResult?
+		if clearance then
+			local hit = workspace:Spherecast(look, clearance, offset, self.rayParams)
+			if hit then
+				return hit
+			end
+		end
+		-- Also check the sightline when the sweep starts too close to a surface to hit it.
+		return workspace:Raycast(look, offset, self.rayParams)
+	end
+	local result = cast()
+	-- Invisible barriers (e.g. Lobby.Barriers.FishingFront) can't hide the view: see through them.
+	for _ = 1, 4 do
+		if not (result and result.Instance:IsA("BasePart") and result.Instance.Transparency >= 0.99) then
+			break
+		end
+		self.rayParams:AddToFilter(result.Instance)
+		result = cast()
+	end
 	if result then
-		return result.Position - offset.Unit * 0.5
+		-- Distance is how far the sphere's centre travelled, not the surface contact point.
+		return look + offset.Unit * math.clamp(result.Distance - 0.5, 0.05, distance)
 	end
 	return position
 end
@@ -226,11 +268,14 @@ function Shared:_Update(dt: number)
 	local camera = self.camera
 	local frame = self.frame
 	local cf, fov
+	local catchLook, catchDistance
 
 	if self.mode == "path" then
-		local pos, look, pathFov = Local.SamplePath(CAST_PATH, os.clock() - self.pathStart)
+		local pos, look, pathFov, roll =
+			Local.SamplePath(self.path or CAST_PATH, (os.clock() - self.pathStart) / self.pathScale)
 		local lookWorld = frame:PointToWorldSpace(look)
 		cf = CFrame.lookAt(self:_Unblock(frame:PointToWorldSpace(pos), lookWorld), lookWorld)
+			* CFrame.Angles(0, 0, math.rad(-roll))
 		fov = pathFov
 	elseif self.mode == "chase" or self.mode == "hold" then
 		local forward, right = frame.LookVector, frame.RightVector
@@ -319,9 +364,9 @@ function Shared:_Update(dt: number)
 		-- swings round toward behind the player (and up) until the view is clear. It keeps the
 		-- angle it has unless that one gets blocked, so the shot doesn't hop about.
 		local lookWorld = frame:PointToWorldSpace(center)
-		local function placed(index: number): (Vector3, number)
+		local function placed(side: number, index: number): (Vector3, number, number)
 			local swing = CATCH_SWINGS[index]
-			local dir = Vector3.new(self.catchSide * math.cos(swing[1]), 0, math.sin(swing[1]))
+			local dir = Vector3.new(side * math.cos(swing[1]), 0, math.sin(swing[1]))
 			local local_ = center + dir * distance + Vector3.new(0, height + distance * swing[2], 0)
 			-- Still a long way out even with the wide lens: drift out over the river (forward), away
 			-- from the lobby walls behind the player.
@@ -330,35 +375,39 @@ function Shared:_Update(dt: number)
 			-- down to the water, skimming along the side of the bank.
 			local_ = Vector3.new(local_.X, math.max(local_.Y, CATCH_SHOT.playerLow + 2), local_.Z)
 			local want = frame:PointToWorldSpace(local_)
-			local got = self:_Unblock(want, lookWorld)
-			return got, (got - lookWorld).Magnitude / math.max((want - lookWorld).Magnitude, 1e-3)
+			local wantDistance = (want - lookWorld).Magnitude
+			local got = self:_Unblock(want, lookWorld, CATCH_SHOT.clearance)
+			return got, (got - lookWorld).Magnitude / math.max(wantDistance, 1e-3), wantDistance
 		end
-		local index = self.catchSwing or 1
-		local spot, clear = placed(index)
-		if clear < 0.85 then
-			local best, bestClear, bestSpot = index, clear, spot
-			for i = 1, #CATCH_SWINGS do
-				local s2, c2 = placed(i)
-				if c2 > bestClear + 0.05 or (c2 >= 0.85 and bestClear < 0.85) then
-					best, bestClear, bestSpot = i, c2, s2
-					if c2 >= 0.85 then
+		local side, index = self.catchSide, self.catchSwing or 1
+		local spot, clear, wantDistance = placed(side, index)
+		if clear < 0.9 then
+			for _, candidateSide in { side, -side } do
+				for candidate = 1, #CATCH_SWINGS do
+					local candidateSpot, candidateClear, candidateDistance = placed(candidateSide, candidate)
+					if candidateClear > clear + 0.05 or (candidateClear >= 0.9 and clear < 0.9) then
+						side, index = candidateSide, candidate
+						spot, clear, wantDistance = candidateSpot, candidateClear, candidateDistance
+					end
+					if clear >= 0.9 then
 						break
 					end
 				end
+				if clear >= 0.9 then
+					break
+				end
 			end
-			index, spot = best, bestSpot
 		end
-		self.catchSwing = index
-		local target = CFrame.lookAt(spot, lookWorld)
-		if self.catchSnap then
-			self.catchSnap = false
-			cf = target
-		else
-			cf = self.current:Lerp(target, 1 - math.exp(-dt * CATCH_SHOT.rate))
+		self.catchSide, self.catchSwing = side, index
+		local position = spot
+		if not self.catchSnap then
+			position = self.current.Position:Lerp(spot, 1 - math.exp(-dt * CATCH_SHOT.rate))
 		end
-		-- (Eased from its own last value, not the camera's, which a punch zoom has just bent.)
-		self.catchFov = if self.catchFov then self.catchFov + (shotFov - self.catchFov) * math.min(dt * CATCH_SHOT.rate, 1) else shotFov
-		fov = self.catchFov
+		self.catchSnap = false
+		position = self:_Unblock(position, lookWorld, CATCH_SHOT.clearance)
+		cf = CFrame.lookAt(position, lookWorld)
+		catchLook, catchDistance = lookWorld, wantDistance
+		fov = shotFov
 	end
 
 	if not cf then
@@ -379,6 +428,24 @@ function Shared:_Update(dt: number)
 			-- The zoom snaps in and eases back out.
 			fov += self.punchFov * decay
 		end
+	end
+	if catchLook then
+		-- Shake can move the rendered lens past an otherwise clear camera position.
+		if self.punchStart then
+			local safePosition = self:_Unblock(cf.Position, catchLook, CATCH_SHOT.clearance)
+			if safePosition ~= cf.Position then
+				cf = CFrame.lookAt(safePosition, catchLook, cf.UpVector)
+			end
+		end
+		-- Pulling in would crop the catch at the old FOV. Widen immediately to preserve framing,
+		-- then ease back to the original lens as the camera gets room again.
+		local actualDistance = math.max((cf.Position - catchLook).Magnitude, 0.05)
+		local scale = math.max(1, catchDistance / actualDistance)
+		local requiredFov = math.min(math.deg(2 * math.atan(math.tan(math.rad(fov) / 2) * scale)), CATCH_SHOT.blockedMaxFov)
+		self.catchFov = if self.catchFov and requiredFov < self.catchFov
+			then self.catchFov + (requiredFov - self.catchFov) * math.min(dt * CATCH_SHOT.rate, 1)
+			else requiredFov
+		fov = self.catchFov
 	end
 	camera.CFrame = cf
 	camera.FieldOfView = math.clamp(fov, 20, 110)

@@ -8,6 +8,7 @@
 		SFX              slider: volume of the SFX sound group
 		View Other Pets  toggle: draw other players' plot pets
 		View Your Pets   toggle: draw your own plot pets
+		Prevent Player Hooks   toggle: protect yourself from other players' hooks
 		Show Admin Button   owner toggle: show the Admin icon in the top bar
 		Show Owner Title          owner toggle: show Owner above the avatar
 
@@ -34,6 +35,7 @@ local Workspace = game:GetService("Workspace")
 
 local Data = require(ReplicatedStorage:WaitForChild("Data"))
 local Admin = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Admin"))
+local Titles = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Titles"))
 local BackpackGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("BackpackGate"))
 local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MainGuiLayout"))
 local MenuMovement = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MenuMovement"))
@@ -54,7 +56,6 @@ local MUSIC = {
 -- Switch art from the authored pet toggle rows.
 local SWITCH_ON = "rbxassetid://104887079659211"
 local SWITCH_OFF = "rbxassetid://113720305759988"
-Shared.PreloadImages = { SWITCH_ON, SWITCH_OFF } -- Controllers/GuiPreload
 local HANDLE_ON = { anchor = Vector2.new(1, 0.5), x = 0.935672522 }
 local HANDLE_OFF = { anchor = Vector2.new(0, 0.5), x = 0.0643274859 }
 local SWITCH_TWEEN = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -100,6 +101,7 @@ local settings = {
 	sfxVolume = 1,
 	showOtherPets = true,
 	showOwnPets = true,
+	preventPlayerHooks = false,
 	showAdminButton = true,
 	showOwnerTitle = true,
 }
@@ -410,22 +412,329 @@ local ROWS = {
 	SFX = { kind = "slider", key = "sfxVolume" },
 	["View Other Pets"] = { kind = "toggle", key = "showOtherPets" },
 	["View Your Pets"] = { kind = "toggle", key = "showOwnPets" },
+	["Prevent Player Hooks"] = { kind = "toggle", key = "preventPlayerHooks" },
 	["Show Admin Button"] = { kind = "toggle", key = "showAdminButton" },
 	["Show Owner Title"] = { kind = "toggle", key = "showOwnerTitle" },
 }
 
-function Local.AddOwnerRows(scrolling: ScrollingFrame)
+function Local.AddTitleRow(scrolling: ScrollingFrame, template: GuiObject, layoutOrder: number)
+	local row = template:Clone()
+	row.Name = "TitleSelector"
+	row.LayoutOrder = layoutOrder
+	local toggle = row:FindFirstChild("Toggle")
+	if toggle then
+		toggle:Destroy()
+	end
+	local label = row:FindFirstChild("Label") :: TextLabel
+	label.Text = "Title"
+
+	local function stylePanel(panel: GuiObject)
+		panel.BackgroundColor3 = Color3.fromRGB(23, 25, 30)
+		panel.BorderSizePixel = 0
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 11)
+		corner.Parent = panel
+		local stroke = Instance.new("UIStroke")
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		stroke.Color = Color3.fromRGB(73, 78, 89)
+		stroke.Thickness = 2
+		stroke.Parent = panel
+		return stroke
+	end
+
+	local function choiceLabel(parent: GuiObject, name: string): TextLabel
+		local text = label:Clone()
+		text.Name = name
+		for _, child in text:GetChildren() do
+			if child:IsA("UIAspectRatioConstraint") or child:IsA("UIPadding") then
+				child:Destroy()
+			end
+		end
+		-- Fit the label to its text so a title uses the entire configured gradient.
+		text.AnchorPoint = Vector2.new(0, 0.5)
+		text.Position = UDim2.fromScale(0.06, 0.5)
+		text.Size = UDim2.fromScale(0, 0.8)
+		text.AutomaticSize = Enum.AutomaticSize.X
+		text.TextScaled = false
+		text.TextWrapped = false
+		local sizeLimit = text:FindFirstChildOfClass("UITextSizeConstraint") or Instance.new("UITextSizeConstraint")
+		sizeLimit.MinTextSize = 1
+		sizeLimit.Parent = text
+		text.Parent = parent
+		return text
+	end
+
+	local function setTitleText(text: TextLabel, id: string?)
+		local definition = id and Titles.Titles[id]
+		local ranked = id ~= nil and Titles.SelectionKey(id) ~= id
+		text.AutomaticSize = if ranked then Enum.AutomaticSize.None else Enum.AutomaticSize.X
+		text.Size = UDim2.fromScale(if ranked then 0.78 else 0, 0.8)
+		text.TextScaled = ranked
+		text.Text = if not id then "Loading…" elseif definition then definition.Name else id
+		local gradient = text:FindFirstChildOfClass("UIGradient")
+		if definition then
+			if not gradient then
+				gradient = Instance.new("UIGradient")
+				gradient.Parent = text
+			end
+			gradient.Color = definition.Gradient
+		elseif gradient then
+			gradient:Destroy()
+		end
+	end
+
+	local function addCheck(parent: GuiObject)
+		local check = Instance.new("TextLabel")
+		check.Name = "Selected"
+		check.AnchorPoint = Vector2.new(0.5, 0.5)
+		check.Position = UDim2.fromScale(0.91, 0.5)
+		check.Size = UDim2.fromScale(0.12, 0.58)
+		check.BackgroundTransparency = 1
+		check.Font = Enum.Font.GothamBold
+		check.Text = "✓"
+		check.TextScaled = true
+		check.TextColor3 = Color3.fromRGB(161, 239, 124)
+		check.Parent = parent
+	end
+
+	local control = Instance.new("TextButton")
+	control.Name = "Dropdown"
+	control.Text = ""
+	control:SetAttribute("NoButtonFx", true)
+	control.AutoButtonColor = false
+	control.AnchorPoint = Vector2.new(1, 0.5)
+	control.Position = UDim2.fromScale(0.97, 0.5)
+	control.Size = UDim2.fromScale(0.59, 0.68)
+	local controlOutline = stylePanel(control)
+	control.Parent = row
+	local current = choiceLabel(control, "CurrentTitle")
+
+	local arrowWell = Instance.new("Frame")
+	arrowWell.Name = "ArrowWell"
+	arrowWell.AnchorPoint = Vector2.new(1, 0.5)
+	arrowWell.Position = UDim2.fromScale(0.985, 0.5)
+	arrowWell.Size = UDim2.fromScale(0.14, 0.8)
+	arrowWell.BackgroundColor3 = Color3.fromRGB(53, 58, 69)
+	arrowWell.BorderSizePixel = 0
+	local arrowCorner = Instance.new("UICorner")
+	arrowCorner.CornerRadius = UDim.new(0.2, 0)
+	arrowCorner.Parent = arrowWell
+	arrowWell.Parent = control
+
+	local chevron = Instance.new("Frame")
+	chevron.Name = "Chevron"
+	chevron.BackgroundTransparency = 1
+	chevron.AnchorPoint = Vector2.new(0.5, 0.5)
+	chevron.Position = UDim2.fromScale(0.5, 0.5)
+	chevron.Size = UDim2.fromScale(0.48, 0.3)
+	local chevronAspect = Instance.new("UIAspectRatioConstraint")
+	chevronAspect.AspectRatio = 1.3
+	chevronAspect.Parent = chevron
+	chevron.Parent = arrowWell
+	for _, direction in { -1, 1 } do
+		local bar = Instance.new("Frame")
+		bar.AnchorPoint = Vector2.new(0.5, 0.5)
+		bar.Position = UDim2.fromScale(0.5 + 0.17 * direction, 0.5)
+		bar.Size = UDim2.fromScale(0.57, 0.19)
+		bar.Rotation = -40 * direction
+		bar.BackgroundColor3 = Color3.new(1, 1, 1)
+		bar.BorderSizePixel = 0
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(1, 0)
+		corner.Parent = bar
+		bar.Parent = chevron
+	end
+
+	-- Keep the popup outside the settings scroll layout so opening it doesn't move rows.
+	local choices = Instance.new("Frame")
+	choices.Name = "TitleOptions"
+	choices.ZIndex = 10
+	choices.Visible = false
+	stylePanel(choices)
+	local menu = Instance.new("ScrollingFrame")
+	menu.Name = "Options"
+	menu.Size = UDim2.fromScale(1, 1)
+	menu.BackgroundTransparency = 1
+	menu.BorderSizePixel = 0
+	menu.ScrollingDirection = Enum.ScrollingDirection.Y
+	menu.ScrollBarThickness = 4
+	menu.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
+	menu.Parent = choices
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0, 4)
+	padding.PaddingBottom = UDim.new(0, 4)
+	padding.PaddingLeft = UDim.new(0, 4)
+	padding.PaddingRight = UDim.new(0, 4)
+	padding.Parent = menu
+	local list = Instance.new("UIListLayout")
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	list.Padding = UDim.new(0, 3)
+	list.Parent = menu
+
+	local player = Players.LocalPlayer
+	local optionCount = 0
+	local contentHeight = 0
+
+	local function setExpanded(expanded: boolean)
+		choices.Visible = expanded and optionCount > 0
+		chevron.Rotation = if choices.Visible then 180 else 0
+		controlOutline.Color = if choices.Visible then Color3.fromRGB(125, 133, 150) else Color3.fromRGB(73, 78, 89)
+	end
+
+	local function placeOptions()
+		if not choices.Visible then
+			return
+		end
+		local frameSize = frame.AbsoluteSize
+		if frameSize.X <= 0 or frameSize.Y <= 0 then
+			return
+		end
+
+		local gap = 6
+		local top = scrolling.AbsolutePosition.Y
+		local bottom = top + scrolling.AbsoluteWindowSize.Y
+		local controlTop = control.AbsolutePosition.Y
+		local controlBottom = controlTop + control.AbsoluteSize.Y
+		if controlTop < top or controlBottom > bottom then
+			setExpanded(false)
+			return
+		end
+
+		local below = bottom - controlBottom - gap
+		local above = controlTop - top - gap
+		local openBelow = below >= contentHeight or below >= above
+		local height = math.min(contentHeight, if openBelow then below else above)
+		if height <= 0 then
+			setExpanded(false)
+			return
+		end
+		local y = if openBelow then controlBottom + gap else controlTop - gap - height
+		local origin = frame.AbsolutePosition
+		choices.Position = UDim2.fromScale((control.AbsolutePosition.X - origin.X) / frameSize.X, (y - origin.Y) / frameSize.Y)
+		choices.Size = UDim2.fromScale(control.AbsoluteSize.X / frameSize.X, height / frameSize.Y)
+		menu.ScrollingEnabled = height < contentHeight
+		menu.ScrollBarImageTransparency = if menu.ScrollingEnabled then 0.24 else 1
+	end
+
+	local function resizeTitle(text: TextLabel, size: number)
+		text.TextSize = size
+		local limit = text:FindFirstChildOfClass("UITextSizeConstraint")
+		if limit then
+			limit.MaxTextSize = size
+		end
+	end
+
+	local function resizeOptions()
+		local controlHeight = control.AbsoluteSize.Y
+		resizeTitle(current, math.clamp(math.round(controlHeight * 0.48), 16, 42))
+		local optionHeight = math.max(38, math.round(controlHeight * 0.73))
+		for _, option in menu:GetChildren() do
+			if option:IsA("TextButton") then
+				option.Size = UDim2.new(1, 0, 0, optionHeight)
+				local title = option:FindFirstChild("Title") :: TextLabel
+				resizeTitle(title, math.clamp(math.round(optionHeight * 0.50), 16, 34))
+			end
+		end
+		contentHeight = optionCount * optionHeight + math.max(optionCount - 1, 0) * list.Padding.Offset + 8
+		menu.CanvasSize = UDim2.fromOffset(0, contentHeight)
+		placeOptions()
+	end
+	local function refresh()
+		for _, option in menu:GetChildren() do
+			if option:IsA("TextButton") then
+				option:Destroy()
+			end
+		end
+		local unlocked = player:GetAttribute("UnlockedTitles")
+		if typeof(unlocked) ~= "string" then
+			optionCount = 0
+			setExpanded(false)
+			setTitleText(current, nil)
+			return
+		end
+		local options = { Titles.Automatic }
+		for _, id in string.split(unlocked, ",") do
+			if Titles.Titles[id] then
+				table.insert(options, id)
+			end
+		end
+		table.insert(options, Titles.None)
+		local selection = Local.Read("selectedTitle")
+		local selected = Titles.ResolveSelection(options, selection) or Titles.Automatic
+		setTitleText(current, selected)
+		optionCount = #options
+		for order, id in options do
+			local option = Instance.new("TextButton")
+			option.Name = id
+			option.LayoutOrder = order
+			option.Text = ""
+			option:SetAttribute("NoButtonFx", true)
+			option.BackgroundColor3 = if id == selected then Color3.fromRGB(56, 65, 76) else Color3.fromRGB(36, 39, 47)
+			option.BorderSizePixel = 0
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0.14, 0)
+			corner.Parent = option
+			setTitleText(choiceLabel(option, "Title"), id)
+			if id == selected then
+				addCheck(option)
+			end
+			option.Activated:Connect(function()
+				setExpanded(false)
+				remote:FireServer("selectedTitle", id)
+			end)
+			option.Parent = menu
+		end
+		resizeOptions()
+	end
+
+	control.Activated:Connect(function()
+		setExpanded(not choices.Visible)
+		if choices.Visible then
+			menu.CanvasPosition = Vector2.zero
+			placeOptions()
+		end
+	end)
+	UserInputService.InputBegan:Connect(function(input)
+		if choices.Visible and isPress(input) and not inside(control, input.Position) and not inside(choices, input.Position) then
+			setExpanded(false)
+		end
+	end)
+	frame:GetPropertyChangedSignal("Visible"):Connect(function()
+		if not frame.Visible then
+			setExpanded(false)
+		end
+	end)
+	control:GetPropertyChangedSignal("AbsoluteSize"):Connect(resizeOptions)
+	control:GetPropertyChangedSignal("AbsolutePosition"):Connect(placeOptions)
+	scrolling:GetPropertyChangedSignal("CanvasPosition"):Connect(placeOptions)
+	scrolling:GetPropertyChangedSignal("AbsoluteWindowSize"):Connect(placeOptions)
+	player:GetAttributeChangedSignal("UnlockedTitles"):Connect(refresh)
+	Data.client.selectedTitle.Changed(refresh)
+	row.Parent = scrolling
+	choices.Parent = frame
+	refresh()
+end
+
+function Local.AddToggleRows(scrolling: ScrollingFrame, isAdmin: boolean)
+	local titles = { "Prevent Player Hooks" }
+	if isAdmin then
+		table.insert(titles, "Show Admin Button")
+		table.insert(titles, "Show Owner Title")
+	end
+
 	for _, row in scrolling:GetChildren() do
 		local label = row:FindFirstChild("Label")
 		if label and label:IsA("TextLabel") and label.Text == "View Your Pets" and row:IsA("GuiObject") then
-			for order, title in { "Show Admin Button", "Show Owner Title" } do
+			for order, title in titles do
 				local copy = row:Clone()
 				copy.Name = ROWS[title].key
-				copy.LayoutOrder = row.LayoutOrder + order
+				copy.LayoutOrder = row.LayoutOrder + order + 1
 				local copyLabel = copy:FindFirstChild("Label") :: TextLabel
 				copyLabel.Text = title
 				copy.Parent = scrolling
 			end
+
+			Local.AddTitleRow(scrolling, row, row.LayoutOrder + 1)
 
 			local layout = scrolling:FindFirstChildOfClass("UIListLayout")
 			if layout then
@@ -439,7 +748,6 @@ function Local.AddOwnerRows(scrolling: ScrollingFrame)
 				end
 				scrolling.AutomaticCanvasSize = Enum.AutomaticSize.None
 				scrolling.ScrollingDirection = Enum.ScrollingDirection.Y
-				scrolling.ScrollBarThickness = 5
 				scrolling:GetPropertyChangedSignal("AbsoluteWindowSize"):Connect(resizePadding)
 				layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(resizeCanvas)
 				resizePadding()
@@ -688,9 +996,7 @@ function Shared.OnStart()
 	frame.Visible = false
 	MenuMovement.Watch(frame)
 
-	if Admin.IsAdmin(player) then
-		Local.AddOwnerRows(scrolling)
-	end
+	Local.AddToggleRows(scrolling, Admin.IsAdmin(player))
 	Local.Bind(scrolling)
 	closeButton.Activated:Connect(function()
 		Local.SetOpen(false)

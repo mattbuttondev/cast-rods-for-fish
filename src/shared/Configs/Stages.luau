@@ -26,6 +26,12 @@
 	Adding a stage: build it in the world, then append { Id, Name, Start, Length, PowerStart,
 	PowerLength, Color } here
 	(and make sure Configs.Progression.Pace has a value for its far boundary).
+
+	Lunar Lagoon (Stage 11) was added 2026-12-04 with its 8 creatures. PowerStart 2045 follows on
+	from The Abyss; PowerLength 315 continues the +25 step of the later lanes (190, 215 ... 290).
+
+	Future Falls (Stage 12, water x -3367 .. -3087) was added 2026-12-04 with its 8 cyber creatures;
+	PowerStart 2360 follows Lunar Lagoon and PowerLength 340 continues the +25 step.
 ]]
 
 local Shared = {}
@@ -51,6 +57,8 @@ Shared.List = {
 	{ Id = "prehistoric_world", Name = "Prehistoric World", Start = 1961, Length = 280, PowerStart = 1250, PowerLength = 240, Color = Color3.fromRGB(215, 165, 95) },
 	{ Id = "ancient_atlantis", Name = "Ancient Atlantis", Start = 2241, Length = 280, PowerStart = 1490, PowerLength = 265, Color = Color3.fromRGB(255, 210, 90) },
 	{ Id = "the_abyss", Name = "The Abyss", Start = 2521, Length = 280, PowerStart = 1755, PowerLength = 290, Color = Color3.fromRGB(160, 115, 255) },
+	{ Id = "lunar_lagoon", Name = "Lunar Lagoon", Start = 2801, Length = 280, PowerStart = 2045, PowerLength = 315, Color = Color3.fromRGB(110, 240, 200) },
+	{ Id = "future_falls", Name = "Future Falls", Start = 3081, Length = 280, PowerStart = 2360, PowerLength = 340, Color = Color3.fromRGB(255, 150, 50) },
 } :: { Stage }
 
 Shared.ById = {} :: { [string]: Stage }
