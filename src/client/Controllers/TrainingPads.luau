@@ -29,6 +29,7 @@ local TrainingPadSpots = require(Scripts:WaitForChild("TrainingPadSpots"))
 local BackpackGate = require(Scripts:WaitForChild("BackpackGate"))
 local MainGuiLayout = require(Scripts:WaitForChild("MainGuiLayout"))
 local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
+local TrainingZonesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("TrainingZones"))
 
 local ATTRIBUTE = "PadTarget"
 local SESSION_ATTRIBUTE = "PadSession"
@@ -277,7 +278,7 @@ function Local.SendEnter(pad: BasePart)
 	Local.Remote:FireServer("Enter", pad, state.session)
 end
 
-function Local.Enter(pad: BasePart, humanoid: Humanoid, root: BasePart)
+function Local.Enter(pad: BasePart, humanoid: Humanoid, root: BasePart, resumed: boolean?)
 	local state = Local.State
 	humanoid:UnequipTools()
 	BackpackGate.Hide("training")
@@ -290,11 +291,16 @@ function Local.Enter(pad: BasePart, humanoid: Humanoid, root: BasePart)
 	root.AssemblyLinearVelocity = Vector3.zero
 	root.AssemblyAngularVelocity = Vector3.zero
 	root.CFrame = state.stand
-	state.session += 1
-	state.pending = pad
-	state.pendingAt = os.clock()
 	state.attachedAt = os.clock()
-	Local.SendEnter(pad)
+	if resumed then
+		state.session = TrainingZonesConfig.ResumedPadSession
+		state.pad = pad
+	else
+		state.session += 1
+		state.pending = pad
+		state.pendingAt = os.clock()
+		Local.SendEnter(pad)
+	end
 end
 
 -- `toPath`: jumped off, so put the player back on the plot's walkway beside the zone.
@@ -383,6 +389,13 @@ function Local.Update()
 		end
 		return
 	end
+	if character:GetAttribute(SESSION_ATTRIBUTE) == TrainingZonesConfig.ResumedPadSession then
+		local pad = TrainingPadSpots.GetPadAt(root.Position, nil, player.UserId)
+		if pad then
+			Local.Enter(pad, humanoid, root, true)
+		end
+		return
+	end
 
 	if humanoid.Health <= 0 or humanoid.FloorMaterial == Enum.Material.Air then
 		return
@@ -448,6 +461,11 @@ function Shared.OnStart()
 	end
 
 	player.CharacterAdded:Connect(Local.OnCharacterAdded)
+	player.Idled:Connect(function(idleSeconds)
+		if idleSeconds >= TrainingZonesConfig.IdleTransferAfter then
+			Local.Remote:FireServer("IdleTransfer", idleSeconds)
+		end
+	end)
 	UserInputService.JumpRequest:Connect(Local.OnJumpRequest)
 	RunService.Heartbeat:Connect(Local.Update)
 end

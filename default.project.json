@@ -894,7 +894,11 @@
               },
               "FloatAnimator": {
                 "$ignoreUnknownInstances": true,
-                "$path": "src/studio/Workspace/World/Stages/Future Falls (Stage 12)/Decorations/FloatAnimator.server.luau"
+                "$path": "src/studio/Workspace/World/Stages/Future Falls (Stage 12)/Decorations/FloatAnimator.server.luau",
+                "$properties": {
+                  "Disabled": false,
+                  "RunContext": "Client"
+                }
               }
             }
           },
@@ -906,7 +910,11 @@
               "$ignoreUnknownInstances": true,
               "FloatAnimator": {
                 "$ignoreUnknownInstances": true,
-                "$path": "src/studio/Workspace/World/Stages/Lunar Lagoon (Stage 11)/Decorations/FloatAnimator.server.luau"
+                "$path": "src/studio/Workspace/World/Stages/Lunar Lagoon (Stage 11)/Decorations/FloatAnimator.server.luau",
+                "$properties": {
+                  "Disabled": false,
+                  "RunContext": "Client"
+                }
               }
             }
           },
@@ -918,7 +926,11 @@
               "$ignoreUnknownInstances": true,
               "FloatAnimator": {
                 "$ignoreUnknownInstances": true,
-                "$path": "src/studio/Workspace/World/Stages/The Abyss (Stage 10)/Decorations/FloatAnimator.server.luau"
+                "$path": "src/studio/Workspace/World/Stages/The Abyss (Stage 10)/Decorations/FloatAnimator.server.luau",
+                "$properties": {
+                  "Disabled": false,
+                  "RunContext": "Client"
+                }
               }
             }
           }

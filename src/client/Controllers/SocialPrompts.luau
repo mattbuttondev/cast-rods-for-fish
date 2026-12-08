@@ -2,16 +2,12 @@
 	SocialPrompts (client)
 	Timed Roblox prompts (Configs/SocialPrompts):
 
-		Favourite   AvatarEditorService:PromptSetFavorite for this place, first after
-		            FavoriteFirstDelay, again at FavoriteSecondDelay when there are no delays,
-		            then every FavoriteInterval until it is favourited
-		Join group  GroupService:PromptJoinAsync once after GroupDelay, unless already a member
-	Event       SocialService:PromptRsvpToEventAsync(EventId) each time the player steps into the
-	            lobby event billboard's floor zone; players already going get a Notify.Error
-	            (EventAlreadyFollowingText) instead (skipped, not queued,
-	            if another prompt is open, during the tutorial or while casting)
+		Favourite   AvatarEditorService:PromptSetFavorite for this place once after FavoriteDelay.
+		Event       SocialService:PromptRsvpToEventAsync(EventId) when the player enters the
+		            billboard's floor zone, with a timed reminder after EventPromptDelay if no
+		            prompt has opened yet. Players already going get EventAlreadyFollowingText.
 
-	Favourite and group wait while the tutorial is running or the player is casting, and share one prompt lock.
+	The timed prompts wait while the tutorial is running or the player is casting, and share one prompt lock.
 	A recorded favourite suppresses reminders. The Roblox status check is best-effort and never
 	requests inventory access.
 ]]
@@ -20,7 +16,6 @@ local Local = {}
 local Shared = {}
 
 local AvatarEditorService = game:GetService("AvatarEditorService")
-local GroupService = game:GetService("GroupService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SocialService = game:GetService("SocialService")
@@ -29,6 +24,7 @@ local Data = require(ReplicatedStorage:WaitForChild("Data")).client
 local Config = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("SocialPrompts"))
 local TutorialGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 local CastGate = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("CastGate"))
+local MainGuiLayout = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("MainGuiLayout"))
 local Notify = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("Notify"))
 
 local player = Players.LocalPlayer
@@ -37,8 +33,9 @@ local FAVORITE_PROMPT_TIMEOUT = 90
 
 Local.Favorited = false
 Local.FavoritePrompt = nil :: {}?
-Local.Prompting = false -- a favourite, group or event prompt is open
+Local.Prompting = false -- a favourite or event prompt is open
 Local.EventGoing = false -- already RSVP'd to Config.EventId
+Local.EventPromptShown = false
 
 -- Waits `seconds`, then until the tutorial is over, the player isn't casting and no other prompt
 -- is open.
@@ -89,7 +86,7 @@ function Local.PromptFavorite()
 		AvatarEditorService:PromptSetFavorite(game.PlaceId, Enum.AvatarItemType.Asset, true)
 	end)
 	if not ok then
-		-- An earlier dialog (outlived its timeout) is still open: not an error, try again later.
+		-- Roblox can reject a request while another favourite dialog is still open.
 		if not string.find(tostring(err), "in progress", 1, true) then
 			warn("[SocialPrompts] favourite prompt failed:", err)
 		end
@@ -107,75 +104,8 @@ function Local.RunFavorite()
 	if game.PlaceId <= 0 then
 		return
 	end
-	Local.WaitTurn(Config.FavoriteFirstDelay)
-	local nextInterval = Config.FavoriteSecondDelay - Config.FavoriteFirstDelay
-	while not Local.Favorited do
-		Local.PromptFavorite()
-		if Local.Favorited then
-			break
-		end
-		Local.WaitTurn(nextInterval)
-		nextInterval = Config.FavoriteInterval
-	end
-end
-
-function Local.GroupId(): number
-	if Config.GroupId ~= 0 then
-		return Config.GroupId
-	end
-	if game.CreatorType == Enum.CreatorType.Group then
-		return game.CreatorId
-	end
-	return 0
-end
-
--- true / false, or nil when Roblox couldn't tell us. Player:IsInGroup is cached from when the
--- player joined the server, so a "no" is double-checked with a fresh GetGroupsAsync (catches
--- players who joined the group on the website mid-session).
-function Local.IsInGroup(groupId: number): boolean?
-	local ok, cached = pcall(function()
-		return player:IsInGroup(groupId)
-	end)
-	if ok and cached then
-		return true
-	end
-	for attempt = 1, 3 do
-		local fetched, groups = pcall(function()
-			return GroupService:GetGroupsAsync(player.UserId)
-		end)
-		if fetched and type(groups) == "table" then
-			for _, group in groups do
-				if group.Id == groupId then
-					return true
-				end
-			end
-			return false
-		end
-		if attempt < 3 then
-			task.wait(2)
-		end
-	end
-	return if ok then false else nil
-end
-
-function Local.PromptGroup()
-	local groupId = Local.GroupId()
-	if groupId == 0 then
-		return
-	end
-	local inGroup = Local.IsInGroup(groupId)
-	if inGroup ~= false then
-		return -- already a member, or couldn't check
-	end
-	Local.WaitTurn(0)
-	Local.Prompting = true
-	local ok, err = pcall(function()
-		GroupService:PromptJoinAsync(groupId) -- yields until the prompt closes
-	end)
-	if not ok then
-		warn("[SocialPrompts] group prompt failed:", err)
-	end
-	Local.Prompting = false
+	Local.WaitTurn(Config.FavoriteDelay)
+	Local.PromptFavorite()
 end
 
 -- The blue floor zone around the lobby event billboard (WoodenBillboard.FloorMarking.Fill).
@@ -197,41 +127,74 @@ function Local.InEventZone(): boolean
 		and offset.Y < 9
 end
 
--- Shows a notice when no event is linked, otherwise opens Roblox's RSVP prompt.
-function Local.PromptEvent()
+function Local.EventBlocked(fromBillboard: boolean): boolean
+	return TutorialGate.InTutorial() or CastGate.IsCasting() or (not fromBillboard and MainGuiLayout.IsTraining())
+end
+
+-- Returns false when the timed prompt should wait for a less disruptive moment.
+function Local.PromptEvent(fromBillboard: boolean): boolean
 	local eventId = Config.EventId
 	if eventId == "" then
-		Notify.Error("No events, stay tuned for updates!")
-		return
+		if fromBillboard then
+			Notify.Error("No events, stay tuned for updates!")
+		end
+		return true
 	end
-	if Local.Prompting then
-		return
+	if not fromBillboard and Local.EventPromptShown then
+		return true
 	end
-	if TutorialGate.InTutorial() or CastGate.IsCasting() then
-		return
+	if Local.Prompting or Local.EventBlocked(fromBillboard) then
+		return false
 	end
 	Local.Prompting = true
-	-- Checked on every entry (they may have un-followed on the website); falls back to what we
-	-- last knew if Roblox can't tell us.
+	-- Refresh the RSVP state in case the player changed it on the website.
 	local checked, status = pcall(function()
+		if not fromBillboard then
+			local event = SocialService:GetExperienceEventAsync(eventId)
+			if not event or event.HasEnded then
+				return nil
+			end
+		end
 		return SocialService:GetEventRsvpStatusAsync(eventId)
 	end)
-	if checked then
+	if not fromBillboard and (not checked or status == nil) then
+		Local.Prompting = false
+		return true
+	end
+	if Local.EventBlocked(fromBillboard) then
+		Local.Prompting = false
+		return false
+	end
+	if checked and status ~= nil then
 		Local.EventGoing = status == Enum.RsvpStatus.Going
 	end
 	if Local.EventGoing then
-		Notify.Error(Config.EventAlreadyFollowingText)
-	elseif Local.InEventZone() then
+		if fromBillboard then
+			Notify.Error(Config.EventAlreadyFollowingText)
+		end
+	elseif not fromBillboard or Local.InEventZone() then
 		local ok, result = pcall(function()
 			return SocialService:PromptRsvpToEventAsync(eventId) -- yields until the prompt closes
 		end)
 		if not ok then
 			warn("[SocialPrompts] event prompt failed:", result)
-		elseif result == Enum.RsvpStatus.Going then
-			Local.EventGoing = true
+		else
+			Local.EventPromptShown = true
+			Local.EventGoing = result == Enum.RsvpStatus.Going
 		end
 	end
 	Local.Prompting = false
+	return true
+end
+
+function Local.RunEventPrompt()
+	if Config.EventId == "" then
+		return
+	end
+	task.wait(Config.EventPromptDelay)
+	while not Local.PromptEvent(false) do
+		task.wait(2)
+	end
 end
 
 -- Handles the event once each time the player steps into the zone.
@@ -240,7 +203,7 @@ function Local.RunEventZone()
 	while true do
 		local inside = Local.InEventZone()
 		if inside and not wasInside then
-			task.spawn(Local.PromptEvent)
+			task.spawn(Local.PromptEvent, true)
 		end
 		wasInside = inside
 		task.wait(0.25)
@@ -260,15 +223,11 @@ function Shared.OnStart()
 
 	task.spawn(Local.RunFavorite)
 	task.spawn(Local.RunEventZone)
-	task.spawn(function()
-		Local.WaitTurn(Config.GroupDelay)
-		Local.PromptGroup()
-	end)
+	task.spawn(Local.RunEventPrompt)
 end
 
 -- For testing from a temporary LocalScript.
 Shared.PromptFavorite = Local.PromptFavorite
-Shared.PromptGroup = Local.PromptGroup
 Shared.Local = Local
 
 return Shared

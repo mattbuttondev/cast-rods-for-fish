@@ -16,6 +16,7 @@ local ProfileSaves = require(script.Parent.Parent.Utils.ProfileSaves)
 local RateLimit = require(script.Parent.Parent.Utils.RateLimit)
 local PlotsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Plots"))
 local TrainingZonesConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("TrainingZones"))
+local TrainingPads = require(script.Parent:WaitForChild("TrainingPads"))
 local AdminConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Admin"))
 local FishingServer = require(ServerScriptService:WaitForChild("Services"):WaitForChild("FishingServer"))
 local FishingCreatures = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("FishingCreatures"))
@@ -1233,6 +1234,9 @@ end
 function Local.MoveToSpawn(player: Player, slot, character: Model)
 	local root = character:WaitForChild("HumanoidRootPart", 5)
 	if player.Character ~= character or slot.owner ~= player or not root or not root:IsA("BasePart") then
+		return
+	end
+	if TrainingPads.ResumeAtSpawn(player, character, slot.model) then
 		return
 	end
 	local data = Data.server[player]

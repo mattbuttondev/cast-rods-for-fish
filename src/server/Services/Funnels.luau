@@ -25,9 +25,6 @@ local FunnelsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForC
 local BaitsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Baits"))
 local TutorialConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Tutorial"))
 
--- os.time() each player's data was first seen this session (playtime = saved total + this).
-Local.SessionStart = {} :: { [Player]: number }
-
 type PlaytimeSession = { Id: string, StartedAt: number, LastStep: number }
 local playtimeSessions: { [Player]: PlaytimeSession } = {}
 
@@ -59,9 +56,8 @@ function Local.Progress(player: Player, data, key: string): number
 		if completed > 0 or (activeStep >= TutorialConfig.Steps.FirstCatch and activeStep <= TutorialConfig.LastStep) then
 			return completed + 1 -- funnel step 1 is starting the tutorial
 		end
-	elseif key == "Playtime" then
-		local session = os.time() - (Local.SessionStart[player] or os.time())
-		return math.floor((count(data.totalPlaytime()) + math.max(0, session)) / 60)
+	elseif key == "PlaytimeV2" then
+		return count(data.totalPlaytime()) + Data.GetSessionPlaytime(player)
 	elseif key == "StageProgression" then
 		return count(data.bestStage())
 	elseif key == "BaitProgression" then
@@ -116,9 +112,6 @@ function Local.Check(player: Player)
 	if not data then
 		return
 	end
-	if not Local.SessionStart[player] then
-		Local.SessionStart[player] = os.time()
-	end
 	local saved = data.funnels()
 	local logged = if typeof(saved) == "table" then table.clone(saved) else {}
 	local budget = FunnelsConfig.MaxStepsPerCheck
@@ -145,7 +138,6 @@ end
 function Shared.OnStart()
 	Players.PlayerAdded:Connect(checkSessionPlaytime)
 	Players.PlayerRemoving:Connect(function(player)
-		Local.SessionStart[player] = nil
 		playtimeSessions[player] = nil
 	end)
 	while true do

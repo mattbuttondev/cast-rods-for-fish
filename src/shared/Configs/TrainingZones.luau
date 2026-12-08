@@ -46,6 +46,10 @@ Shared.XpAmount = 1
 Shared.XpInterval = 0.5
 Shared.XpMultiplierPerTier = 2
 
+-- Leave time for a retry before Roblox's 20-minute idle disconnect.
+Shared.IdleTransferAfter = 18 * 60
+Shared.ResumedPadSession = 0
+
 -- While training, DoubleTapButton appears every BonusDelayMin..BonusDelayMax seconds and
 -- times out after BonusShowTime seconds, flashing for the last BonusFlashTime seconds.
 -- Tapping it awards BonusTicks training ticks at once and shows that award in purple.

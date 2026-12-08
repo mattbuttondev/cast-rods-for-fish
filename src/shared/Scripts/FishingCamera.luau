@@ -259,7 +259,9 @@ function Shared:_Unblock(position: Vector3, look: Vector3, clearance: number?): 
 	end
 	if result then
 		-- Distance is how far the sphere's centre travelled, not the surface contact point.
-		return look + offset.Unit * math.clamp(result.Distance - 0.5, 0.05, distance)
+		-- On very short offsets, keep the minimum within the requested camera distance.
+		local minDistance = math.min(0.05, distance)
+		return look + offset.Unit * math.clamp(result.Distance - 0.5, minDistance, distance)
 	end
 	return position
 end
