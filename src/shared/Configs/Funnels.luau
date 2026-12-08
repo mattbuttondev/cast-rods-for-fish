@@ -14,7 +14,7 @@
 
 	Progress per funnel (Services/Funnels):
 		TutorialCompletion tutorial started and completed steps (Data.tutorialCompletedSteps)
-		Playtime          total minutes played (Data.totalPlaytime + this session)
+		PlaytimeV2        total seconds played (Data.totalPlaytime + this session)
 		StageProgression  furthest stage a cast has landed in (Data.bestStage)
 		BaitProgression   highest shop level of an owned bait (Data.ownedBaits; Earthworm = 1)
 		TrainingZone      training zone tier (Data.zoneTier; 0 = none yet)
@@ -43,7 +43,7 @@ Shared.MaxStepsPerCheck = 10
 export type Step = { Value: number, Name: string }
 export type Funnel = { Key: string, Name: string, Steps: { Step } }
 
-local PLAYTIME_MINUTES = { 1, 2, 3, 4, 5, 10, 20, 30, 40, 50, 60, 90, 120 }
+local PLAYTIME_MINUTES = { 30, 40, 50, 60, 90, 120 }
 local PLAYTIME_HOURS = { 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 50 }
 local LEVELS = {
 	1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100,
@@ -58,12 +58,33 @@ local function steps(values: { number }, label: (number, number) -> string): { S
 	return list
 end
 
-local playtimeSteps = steps(PLAYTIME_MINUTES, function(minutes)
-	return `{minutes}m`
-end)
-for _, hours in PLAYTIME_HOURS do
-	table.insert(playtimeSteps, { Value = hours * 60, Name = `{hours}h` })
+local playtimeSteps = { { Value = 30, Name = "00:30" } }
+for minute = 1, 20 do
+	table.insert(playtimeSteps, { Value = minute * 60, Name = string.format("%d:00", minute) })
 end
+for _, minutes in PLAYTIME_MINUTES do
+	table.insert(playtimeSteps, { Value = minutes * 60, Name = `{minutes}m` })
+end
+for _, hours in PLAYTIME_HOURS do
+	table.insert(playtimeSteps, { Value = hours * 3600, Name = `{hours}h` })
+end
+
+local sessionPlaytimeMinutes = {}
+for minute = 1, 20 do
+	table.insert(sessionPlaytimeMinutes, minute)
+end
+table.insert(sessionPlaytimeMinutes, 25)
+
+local sessionPlaytimeSteps = {
+	{ Value = 0, Name = "0:00" },
+	{ Value = 30, Name = "0:30" },
+}
+for _, minutes in sessionPlaytimeMinutes do
+	table.insert(sessionPlaytimeSteps, { Value = minutes * 60, Name = `{minutes}m` })
+end
+-- Session thresholds use seconds and are tracked independently of saved funnel progress.
+Shared.SessionPlaytime = { Name = "Session Playtime", Steps = sessionPlaytimeSteps }
+
 
 local sessionPlaytimeMinutes = {}
 for minute = 1, 20 do
@@ -117,7 +138,8 @@ local tutorialSteps = {
 
 Shared.List = {
 	{ Key = "TutorialCompletion", Name = "Tutorial Completion", Steps = tutorialSteps },
-	{ Key = "Playtime", Name = "Playtime", Steps = playtimeSteps },
+	-- The original funnel used different step numbers and retains its own history.
+	{ Key = "PlaytimeV2", Name = "Playtime V2", Steps = playtimeSteps },
 	{ Key = "StageProgression", Name = "Stage Progression", Steps = stageSteps },
 	{ Key = "BaitProgression", Name = "Bait Progression", Steps = baitSteps },
 	{ Key = "TrainingZone", Name = "Training Zone Progression", Steps = zoneSteps },

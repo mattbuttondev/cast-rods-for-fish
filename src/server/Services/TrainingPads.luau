@@ -10,7 +10,7 @@
 	The server opens and expires each bonus prompt and accepts one matching claim.
 	While attached, the player earns Configs.TrainingZones.XpFor(zone tier) XP every
 	XpInterval seconds, paid by the server's clock through Leveling.AwardXp (multipliers,
-	validation, level-ups). Clients only ask to Enter/Leave; they never send XP.
+	validation, level-ups). Clients never send XP.
 ]]
 
 local Local = {}
@@ -18,8 +18,11 @@ local Shared = {}
 local TutorialGate = require(game:GetService("ReplicatedStorage"):WaitForChild("Scripts"):WaitForChild("TutorialGate"))
 
 local CollectionService = game:GetService("CollectionService")
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
 
 local TrainingPadSpots = require(ReplicatedStorage:WaitForChild("Scripts"):WaitForChild("TrainingPadSpots"))
 local Leveling = require(script.Parent:WaitForChild("Leveling"))
@@ -34,11 +37,23 @@ local BONUS_EFFECT_DURATION = 0.75
 local ENTER_COOLDOWN = 0.2 -- the client re-sends every 0.5s while waiting
 local ENTER_MARGIN = 3 -- slack for latency (the server sees the root a little behind the client)
 local DRIFT_LIMIT = 6 -- further than this from the stand (teleported, flung) and the pad is freed
+local TRANSFER_RETRY_DELAY = 30
+local MIN_SERVER_TIME_BEFORE_TRANSFER = TrainingZonesConfig.IdleTransferAfter - 60
 
 Local.Occupant = {} :: { [Instance]: Player } -- pad key (plot) -> player on it
-type TrainingSession = { key: Instance, stand: Vector3, nextXpAt: number, nextBonusAt: number, bonusUntil: number? }
+type TrainingSession = {
+	key: Instance,
+	stand: Vector3,
+	nextXpAt: number,
+	nextBonusAt: number,
+	bonusUntil: number?,
+}
 Local.OnPad = {} :: { [Player]: TrainingSession }
 Local.LastEnter = {} :: { [Player]: number }
+Local.JoinedAt = {} :: { [Player]: number }
+Local.LastTransfer = {} :: { [Player]: number }
+Local.Transferring = {} :: { [Player]: string }
+Local.ResumeCharacter = {} :: { [Player]: Model }
 
 function Local.Clear(player: Player)
 	local entry = Local.OnPad[player]
@@ -57,19 +72,19 @@ function Local.Clear(player: Player)
 	end
 end
 
-function Local.Enter(player: Player, pad: any, session: any)
-	if typeof(pad) ~= "Instance" or not pad:IsA("BasePart") or typeof(session) ~= "number" then
-		return
+function Local.Enter(player: Player, pad: any, session: number, resume: boolean?): boolean
+	if typeof(pad) ~= "Instance" or not pad:IsA("BasePart") then
+		return false
 	end
 	if not CollectionService:HasTag(pad, TrainingPadSpots.TAG) or not pad:IsDescendantOf(workspace) then
-		return
+		return false
 	end
 	if not TrainingPadSpots.IsOwner(pad, player.UserId) then
-		return -- not their plot
+		return false -- not their plot
 	end
 	local now = os.clock()
 	if Local.LastEnter[player] and now - Local.LastEnter[player] < ENTER_COOLDOWN then
-		return
+		return false
 	end
 	Local.LastEnter[player] = now
 
@@ -77,14 +92,14 @@ function Local.Enter(player: Player, pad: any, session: any)
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not humanoid or not root or not root:IsA("BasePart") or humanoid.Health <= 0 then
-		return
+		return false
 	end
-	if not TrainingPadSpots.IsOn(pad, root.Position, ENTER_MARGIN) then
-		return
+	if not resume and not TrainingPadSpots.IsOn(pad, root.Position, ENTER_MARGIN) then
+		return false
 	end
 	local key = TrainingPadSpots.GetKey(pad)
 	if not key then
-		return
+		return false
 	end
 
 	Local.Clear(player)
@@ -97,11 +112,12 @@ function Local.Enter(player: Player, pad: any, session: any)
 	Local.OnPad[player] = {
 		key = key,
 		stand = stand.Position,
-		nextXpAt = os.clock() + Local.XpInterval(),
+		nextXpAt = now + Local.XpInterval(),
 		nextBonusAt = workspace:GetServerTimeNow() + Local.BonusDelay(),
 	}
 	character:SetAttribute(TARGET_ATTRIBUTE, TrainingPadSpots.GetTarget(pad))
 	character:SetAttribute(SESSION_ATTRIBUTE, session)
+	return true
 end
 
 function Local.XpInterval(): number
@@ -136,6 +152,67 @@ function Local.TrainingCharacter(player: Player, entry: TrainingSession): Model?
 	return character
 end
 
+function Local.TransferIdlePlayer(player: Player, idleSeconds: any)
+	if RunService:IsStudio() or typeof(idleSeconds) ~= "number"
+		or not (idleSeconds >= TrainingZonesConfig.IdleTransferAfter and idleSeconds < 20 * 60)
+		or Local.Transferring[player]
+	then
+		return
+	end
+
+	local joinedAt = Local.JoinedAt[player]
+	local now = os.clock()
+	-- Idle duration comes from the client. Bound it by time observed on this server.
+	if not joinedAt or now - joinedAt < MIN_SERVER_TIME_BEFORE_TRANSFER
+		or now - (Local.LastTransfer[player] or -math.huge) < TRANSFER_RETRY_DELAY
+	then
+		return
+	end
+
+	local options = Instance.new("TeleportOptions")
+	local reservedServerId = HttpService:GenerateGUID(false)
+	options.ReservedServerId = reservedServerId
+	local entry = Local.OnPad[player]
+	if entry and Local.TrainingCharacter(player, entry) then
+		options:SetTeleportData({ ResumeTraining = true })
+	end
+	Local.LastTransfer[player] = now
+	Local.Transferring[player] = reservedServerId
+	local ok, err = pcall(TeleportService.TeleportAsync, TeleportService, game.PlaceId, { player }, options)
+	if not ok and Local.Transferring[player] == reservedServerId then
+		Local.Transferring[player] = nil
+		warn("[TrainingPads] Idle transfer failed:", err)
+	end
+end
+
+-- Called by the plot spawn path after ownership and the training zone have been set.
+function Shared.ResumeAtSpawn(player: Player, character: Model, plot: Model): boolean
+	local resumed = Local.ResumeCharacter[player]
+	if resumed then
+		return resumed == character and Local.OnPad[player] ~= nil
+	end
+	local join = player:GetJoinData()
+	local payload = join.TeleportData
+	if join.SourceGameId ~= game.GameId or join.SourcePlaceId ~= game.PlaceId
+		or typeof(payload) ~= "table" or payload.ResumeTraining ~= true
+	then
+		return false
+	end
+
+	-- Consider the transfer once so future respawns use the normal plot spawn.
+	Local.ResumeCharacter[player] = character
+	local zone = plot:FindFirstChild("TrainingZone")
+	if not zone or not TutorialGate.Allowed("Training", player) then
+		return false
+	end
+	for _, pad in CollectionService:GetTagged(TrainingPadSpots.TAG) do
+		if pad:IsDescendantOf(zone) and Local.Enter(player, pad, TrainingZonesConfig.ResumedPadSession, true) then
+			return true
+		end
+	end
+	return false
+end
+
 function Local.CloseBonus(character: Model, entry: TrainingSession, now: number)
 	entry.bonusUntil = nil
 	entry.nextBonusAt = now + Local.BonusDelay()
@@ -165,13 +242,15 @@ end
 function Local.OnRequest(player: Player, action: any, pad: any, session: any)
 	if action == "Enter" then
 		-- During the tutorial the pad is only for its training steps (the client shows the error).
-		if TutorialGate.Allowed("Training", player) then
+		if typeof(session) == "number" and session > 0 and TutorialGate.Allowed("Training", player) then
 			Local.Enter(player, pad, session)
 		end
 	elseif action == "Leave" then
 		Local.Clear(player)
 	elseif action == "Bonus" then
 		Local.Bonus(player, pad)
+	elseif action == "IdleTransfer" then
+		Local.TransferIdlePlayer(player, pad)
 	end
 end
 
@@ -196,6 +275,7 @@ function Local.EnsureRemote(): RemoteEvent
 end
 
 function Local.Hook(player: Player)
+	Local.JoinedAt[player] = Local.JoinedAt[player] or os.clock()
 	player.CharacterRemoving:Connect(function()
 		Local.Clear(player)
 	end)
@@ -212,6 +292,13 @@ end
 function Shared.OnStart()
 	Local.Remote = Local.EnsureRemote()
 	Local.Remote.OnServerEvent:Connect(Local.OnRequest)
+	TeleportService.TeleportInitFailed:Connect(function(player, _, message, placeId, options)
+		local pending = Local.Transferring[player]
+		if pending and placeId == game.PlaceId and options.ReservedServerId == pending then
+			Local.Transferring[player] = nil
+			warn("[TrainingPads] Idle transfer failed:", message)
+		end
+	end)
 
 	Players.PlayerAdded:Connect(Local.Hook)
 	for _, player in Players:GetPlayers() do
@@ -220,6 +307,10 @@ function Shared.OnStart()
 	Players.PlayerRemoving:Connect(function(player)
 		Local.Clear(player)
 		Local.LastEnter[player] = nil
+		Local.JoinedAt[player] = nil
+		Local.LastTransfer[player] = nil
+		Local.Transferring[player] = nil
+		Local.ResumeCharacter[player] = nil
 	end)
 
 	-- Each tick: free pads whose player has been moved well away (or lost the plot), and pay

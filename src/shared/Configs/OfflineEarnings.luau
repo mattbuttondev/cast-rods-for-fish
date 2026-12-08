@@ -24,8 +24,8 @@ Shared.RateMultiplier = 2 / 60
 -- Reminder banner (MessagesGui.MessageFrame.OfflineEarningsReminder, Controllers/OfflineEarnings):
 -- "Your animals earn $X offline!", X = plot income x MaxSeconds x RateMultiplier (a full
 -- MaxSeconds away, claimed normally). Not shown while the plot earns nothing. Seconds.
-Shared.ReminderFirstDelay = 300
-Shared.ReminderInterval = 300
+Shared.ReminderFirstDelay = 10 * 60
+Shared.ReminderInterval = 10 * 60
 Shared.ReminderDuration = 6
 
 -- Developer Product for 2x CLAIM. 0 = not set up yet: the button says it's coming soon.
