@@ -16,6 +16,7 @@ local Local = {}
 local Shared = {}
 
 local AnalyticsService = game:GetService("AnalyticsService")
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -26,6 +27,9 @@ local TutorialConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitFor
 
 -- os.time() each player's data was first seen this session (playtime = saved total + this).
 Local.SessionStart = {} :: { [Player]: number }
+
+type PlaytimeSession = { Id: string, StartedAt: number, LastStep: number }
+local playtimeSessions: { [Player]: PlaytimeSession } = {}
 
 local function count(value: any): number
 	return if typeof(value) == "number" and value == value and math.abs(value) ~= math.huge
@@ -72,7 +76,42 @@ function Local.Progress(player: Player, data, key: string): number
 	return 0
 end
 
+local function logStep(player: Player, funnelName: string, sessionId: string?, stepIndex: number, stepName: string): boolean
+	local ok, err = pcall(
+		AnalyticsService.LogFunnelStepEvent,
+		AnalyticsService,
+		player,
+		funnelName,
+		sessionId,
+		stepIndex,
+		stepName
+	)
+	if not ok then
+		warn(`[Funnels] {funnelName} step {stepIndex} failed for {player.Name}: {err}`)
+	end
+	return ok
+end
+
+local function checkSessionPlaytime(player: Player)
+	local session = playtimeSessions[player]
+	if not session then
+		session = { Id = HttpService:GenerateGUID(false), StartedAt = time(), LastStep = 0 }
+		playtimeSessions[player] = session
+	end
+
+	local funnel = FunnelsConfig.SessionPlaytime
+	local elapsed = time() - session.StartedAt
+	for stepIndex = session.LastStep + 1, #funnel.Steps do
+		local step = funnel.Steps[stepIndex]
+		if step.Value > elapsed or not logStep(player, funnel.Name, session.Id, stepIndex, step.Name) then
+			break
+		end
+		session.LastStep = stepIndex
+	end
+end
+
 function Local.Check(player: Player)
+	checkSessionPlaytime(player)
 	local data = Data.server[player]
 	if not data then
 		return
@@ -89,17 +128,7 @@ function Local.Check(player: Player)
 		local progress = Local.Progress(player, data, funnel.Key)
 		while budget > 0 and done < #funnel.Steps and funnel.Steps[done + 1].Value <= progress do
 			local stepIndex = done + 1
-			local ok, err = pcall(
-				AnalyticsService.LogFunnelStepEvent,
-				AnalyticsService,
-				player,
-				funnel.Name,
-				nil,
-				stepIndex,
-				funnel.Steps[stepIndex].Name
-			)
-			if not ok then
-				warn(`[Funnels] {funnel.Name} step {stepIndex} failed for {player.Name}: {err}`)
+			if not logStep(player, funnel.Name, nil, stepIndex, funnel.Steps[stepIndex].Name) then
 				break -- try again next check
 			end
 			done = stepIndex
@@ -114,8 +143,10 @@ function Local.Check(player: Player)
 end
 
 function Shared.OnStart()
+	Players.PlayerAdded:Connect(checkSessionPlaytime)
 	Players.PlayerRemoving:Connect(function(player)
 		Local.SessionStart[player] = nil
+		playtimeSessions[player] = nil
 	end)
 	while true do
 		for _, player in Players:GetPlayers() do

@@ -275,6 +275,7 @@ function Local.PaintCard(card: GuiObject, row: Row)
 	local image = Local.Find(card, "Image")
 	if image and image:IsA("ImageLabel") then
 		image.Image = Local.Card(rarity)
+		image.ImageColor3 = Rarities.Tint(rarity)
 		CreatureThumbnails.ReplaceViewport(image)
 	end
 

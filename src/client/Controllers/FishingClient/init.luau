@@ -381,7 +381,7 @@ function Local.Start()
 		close.Parent = header
 
 		local nav = box(picker, "Navigation", card, 10)
-		local tabs = { "Fishing", "Plot", "Announcement", "Effects", "Countdown" }
+		local tabs = { "Fishing", "Plot", "Announcement", "Effects", "Countdown", "Movement" }
 		local navButtons = {}
 		for _, name in tabs do
 			navButtons[name] = button(nav, "Nav" .. name, name, 16)
@@ -393,11 +393,14 @@ function Local.Start()
 		local announcement = scroller(pages, "AnnouncementPage", Enum.ScrollingDirection.Y)
 		local effectsPage = scroller(pages, "EffectsPage", Enum.ScrollingDirection.Y)
 		local countdownPage = scroller(pages, "CountdownPage", Enum.ScrollingDirection.Y)
-		for _, page in { fishing, plot, announcement, effectsPage, countdownPage } do
+		local movementPage = scroller(pages, "MovementPage", Enum.ScrollingDirection.Y)
+		for _, page in { fishing, plot, announcement, effectsPage, countdownPage, movementPage } do
 			page.Position = UDim2.fromOffset(3, 3)
 			page.Size = UDim2.new(1, -6, 1, -6)
 			page.VerticalScrollBarInset = Enum.ScrollBarInset.Always
 		end
+
+		require(script.AdminMovement).Mount(movementPage, Players.LocalPlayer, box, button, label, purple, pale, tile, white)
 
 		local padding = Instance.new("UIPadding")
 		padding.PaddingTop = UDim.new(0, 8)
@@ -1628,7 +1631,7 @@ function Local.Start()
 			end)
 		end
 
-		local tabPages = { Fishing = fishing, Plot = plot, Announcement = announcement, Effects = effectsPage, Countdown = countdownPage }
+		local tabPages = { Fishing = fishing, Plot = plot, Announcement = announcement, Effects = effectsPage, Countdown = countdownPage, Movement = movementPage }
 		local function showTab(selected: string)
 			for _, name in tabs do
 				navButtons[name].BackgroundColor3 = if name == selected then purple else tile
@@ -1651,7 +1654,7 @@ function Local.Start()
 			local compact = available.X < 820 or available.Y < 572
 			local margin = math.min(if compact then 8 else 24, math.min(available.X, available.Y) * 0.1)
 			local scale = math.min(1, (available.X - 2 * margin) / designSize.X, (available.Y - 2 * margin) / designSize.Y)
-			local size = if compact and (announcement.Visible or countdownPage.Visible)
+			local size = if compact and (announcement.Visible or countdownPage.Visible or movementPage.Visible)
 				then Vector2.new(math.min(designSize.X, available.X - 2 * margin), math.min(designSize.Y, available.Y - 2 * margin))
 				else designSize * scale
 			local width = size.X
@@ -1664,14 +1667,18 @@ function Local.Start()
 
 			local top = headerHeight + (if compact then 8 else 10)
 			local contentX = if compact then 8 else 156
-			local contentY = if compact then top + 53 else top
+			local columnsInNav = if width < 560 then 3 else #tabs
+			local navHeight = 47 * math.ceil(#tabs / columnsInNav)
+			local contentY = if compact then top + navHeight + 6 else top
 			nav.Position = UDim2.fromOffset(8, top)
-			nav.Size = if compact then UDim2.new(1, -16, 0, 47) else UDim2.fromOffset(140, #tabs * 51 + 7)
+			nav.Size = if compact then UDim2.new(1, -16, 0, navHeight) else UDim2.fromOffset(140, #tabs * 51 + 7)
 			for index, name in tabs do
 				local item = navButtons[name]
 				item.TextSize = if compact then 14 else 16
-				item.Position = if compact then UDim2.new((index - 1) / #tabs, 4, 0, 2) else UDim2.fromOffset(5, 5 + (index - 1) * 51)
-				item.Size = if compact then UDim2.new(1 / #tabs, -8, 0, 43) else UDim2.new(1, -10, 0, 46)
+				item.Position = if compact
+					then UDim2.new(((index - 1) % columnsInNav) / columnsInNav, 4, 0, 2 + 47 * math.floor((index - 1) / columnsInNav))
+					else UDim2.fromOffset(5, 5 + (index - 1) * 51)
+				item.Size = if compact then UDim2.new(1 / columnsInNav, -8, 0, 43) else UDim2.new(1, -10, 0, 46)
 			end
 			pages.Position = UDim2.fromOffset(contentX, contentY)
 			pages.Size = UDim2.new(1, -contentX - 8, 1, -contentY - 8)
@@ -1693,6 +1700,7 @@ function Local.Start()
 		viewport:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitPanel)
 		announcement:GetPropertyChangedSignal("Visible"):Connect(fitPanel)
 		countdownPage:GetPropertyChangedSignal("Visible"):Connect(fitPanel)
+		movementPage:GetPropertyChangedSignal("Visible"):Connect(fitPanel)
 		fitPanel()
 
 		local applyingAdmin = false

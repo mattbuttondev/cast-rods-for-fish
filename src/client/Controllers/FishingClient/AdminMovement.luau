@@ -3,8 +3,8 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local ENABLED_ATTRIBUTE = "AdminNoclipEnabled"
-local TOGGLE_KEY = Enum.KeyCode.N
-local MIN_SPEED, MAX_SPEED, DEFAULT_SPEED = 10, 500, 50
+local TOGGLE_KEY = Enum.KeyCode.E
+local MIN_SPEED, MAX_SPEED, DEFAULT_SPEED = 18, 700, 50
 local SPEED_STEP = 5
 
 local AdminMovement = {}
@@ -34,11 +34,11 @@ function AdminMovement.Mount(page, player, box, button, label, purple, pale, til
 	speedLabel.Position = UDim2.fromOffset(0, 101)
 	speedLabel.Size = UDim2.new(1, 0, 0, 25)
 
-	local decrease = button(content, "DecreaseSpeed", "−", 16)
+	local decrease = button(content, "DecreaseSpeed", "[", 16)
 	decrease.Position = UDim2.fromOffset(0, 129)
 	decrease.Size = UDim2.fromOffset(40, 42)
 
-	local increase = button(content, "IncreaseSpeed", "+", 16)
+	local increase = button(content, "IncreaseSpeed", "]", 16)
 	increase.Position = UDim2.new(1, -40, 0, 129)
 	increase.Size = UDim2.fromOffset(40, 42)
 
@@ -58,7 +58,7 @@ function AdminMovement.Mount(page, player, box, button, label, purple, pale, til
 	thumb.AnchorPoint = Vector2.new(0.5, 0.5)
 
 	local function setSpeed(value)
-		speed = math.clamp(math.round(value / SPEED_STEP) * SPEED_STEP, MIN_SPEED, MAX_SPEED)
+		speed = math.clamp(math.round(value), MIN_SPEED, MAX_SPEED)
 		local alpha = (speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED)
 		speedLabel.Text = string.format("Speed  %d studs/s", speed)
 		fill.Size = UDim2.fromScale(alpha, 1)
@@ -192,8 +192,15 @@ function AdminMovement.Mount(page, player, box, button, label, purple, pale, til
 
 	toggle.Activated:Connect(requestToggle)
 	UserInputService.InputBegan:Connect(function(input, gameProcessed)
-		if input.KeyCode == TOGGLE_KEY and not gameProcessed and not UserInputService:GetFocusedTextBox() then
+		if gameProcessed or UserInputService:GetFocusedTextBox() then
+			return
+		end
+		if input.KeyCode == TOGGLE_KEY then
 			requestToggle()
+		elseif input.KeyCode == Enum.KeyCode.LeftBracket then
+			setSpeed(speed - SPEED_STEP)
+		elseif input.KeyCode == Enum.KeyCode.RightBracket then
+			setSpeed(speed + SPEED_STEP)
 		end
 	end)
 	player.CharacterAdded:Connect(bindCharacter)

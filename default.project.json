@@ -551,6 +551,10 @@
           "$ignoreUnknownInstances": true,
           "$path": "src/studio/ServerStorage/DevTools/WallDressingBuilder.luau"
         },
+        "ThemedStageProps": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/ThemedStageProps.luau"
+        },
         "ZFightKit": {
           "$ignoreUnknownInstances": true,
           "$path": "src/studio/ServerStorage/DevTools/ZFightKit.luau"
@@ -578,6 +582,22 @@
         "BuildParrotwing": {
           "$ignoreUnknownInstances": true,
           "$path": "src/studio/ServerStorage/DevTools/BuildParrotwing.luau"
+        },
+        "ThemedCreatureKit": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/ThemedCreatureKit.luau"
+        },
+        "VikingCreatures": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/VikingCreatures.luau"
+        },
+        "PirateCreatures": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/PirateCreatures.luau"
+        },
+        "SamuraiCreatures": {
+          "$ignoreUnknownInstances": true,
+          "$path": "src/studio/ServerStorage/DevTools/SamuraiCreatures.luau"
         }
       },
       "FishingClient_BeforeReveal": {
@@ -879,6 +899,10 @@
         "Stages": {
           "$className": "Folder",
           "$ignoreUnknownInstances": true,
+          "ThemedStageAnimator": {
+            "$ignoreUnknownInstances": true,
+            "$path": "src/studio/Workspace/World/Stages/ThemedStageAnimator.server.luau"
+          },
           "Future Falls (Stage 12)": {
             "$className": "Folder",
             "$ignoreUnknownInstances": true,

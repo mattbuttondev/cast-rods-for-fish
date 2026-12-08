@@ -220,6 +220,56 @@ local STAGES = {
 			"CyberDragon",
 		},
 	},
+	-- Stages 13-15 (2026-12-08): PLACEHOLDER banner/icon art borrowed from Frozen Tundra, Tropical
+	-- Ocean and Coral Reef until their own Container / Icon images are made.
+	{
+		Stage = 13,
+		Title = "Viking Fjords",
+		Container = "rbxassetid://115198905096505",
+		Icon = "rbxassetid://133934421977990",
+		Animals = {
+			"HornedPuffin",
+			"SkogLynx",
+			"RuneRaven",
+			"Ratatoskr",
+			"ThunderGoat",
+			"GoldenBoar",
+			"YggdrasilStag",
+			"Fenrir",
+		},
+	},
+	{
+		Stage = 14,
+		Title = "Pirates Paradise",
+		Container = "rbxassetid://106735870452045",
+		Icon = "rbxassetid://128705782303536",
+		Animals = {
+			"BilgeRat",
+			"PlunderPelican",
+			"CutlassLobster",
+			"BuccaneerLionfish",
+			"SeaDog",
+			"DoubloonSunfish",
+			"Megalodon",
+			"PowderKong",
+		},
+	},
+	{
+		Stage = 15,
+		Title = "Samurai Springs",
+		Container = "rbxassetid://84701283542084",
+		Icon = "rbxassetid://79730109502443",
+		Animals = {
+			"Tanuki",
+			"SnowMonkey",
+			"Kitsune",
+			"SacredCrane",
+			"Baku",
+			"Komainu",
+			"Byakko",
+			"Orochi",
+		},
+	},
 }
 
 -- Index display overrides for creatures whose catalog rarity is used by gameplay.
@@ -264,6 +314,20 @@ local INDEX_RARITY_BY_ID = {
 	MechScorpion = "Secret",
 	MechaOctopus = "Divine",
 	MechaRex = "Celestial",
+	-- Viking Fjords
+	SkogLynx = "Secret",
+	Ratatoskr = "Divine",
+	GoldenBoar = "Celestial",
+	Fenrir = "Cosmic",
+	-- Pirates Paradise
+	BilgeRat = "Secret",
+	CutlassLobster = "Divine",
+	SeaDog = "Celestial",
+	-- Samurai Springs
+	Kitsune = "Celestial",
+	Baku = "Eternal",
+	Byakko = "Cosmic",
+	Orochi = "Supreme",
 }
 
 
@@ -504,6 +568,7 @@ function Local.PaintSelected()
 		selectedName.Text = "???"
 		selectedRarity.Text = ""
 		selectedImage.Image = Local.Card("Common")
+		selectedImage.ImageColor3 = Rarities.Tint("Common")
 		if selectedThumbnail then
 			CreatureThumbnails.SetImage(selectedThumbnail, "")
 		end
@@ -514,6 +579,8 @@ function Local.PaintSelected()
 	selectedRarity.Text = slot.rarity
 	selectedName.TextColor3 = Rarities.Color(slot.rarity)
 	selectedImage.Image = Local.Card(slot.rarity)
+	-- rarities with no card art of their own (Eternal and up) wear the Common card tinted
+	selectedImage.ImageColor3 = Rarities.Tint(slot.rarity)
 	if selectedThumbnail then
 		selectedThumbnail.ImageRectOffset = slot.thumbnailOffset
 		selectedThumbnail.ImageColor3 = if unlocked then Color3.new(1, 1, 1) else Color3.new(0, 0, 0)
@@ -626,6 +693,7 @@ function Local.BuildStage(stage: Frame, info, order: number, buttonTemplate: Ima
 		button.Name = entry.Id
 		button.LayoutOrder = index
 		button.Image = Local.Card(rarity)
+		button.ImageColor3 = Rarities.Tint(rarity)
 		button.Parent = animals
 		button:SetAttribute("CreatureId", entry.Id)
 		local nameLabel = Local.Label(button, "Name")

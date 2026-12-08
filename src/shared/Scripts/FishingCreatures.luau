@@ -317,15 +317,42 @@ function Shared.StageAt(distance: number): number
 end
 
 -- Catchable entries of one stage in Index order (config order; CatchWeight > 0). Rank = position.
+-- The stage's Boss isn't ranked: it bites on its own chance (see StageBoss / BaitOdds).
 function Shared.StageRanks(stage: number): { any }
 	local list = {}
 	for _, entry in CreaturesConfig.List do
 		local weight = entry.CatchWeight
-		if entry.Stage == stage and typeof(weight) == "number" and weight > 0 then
+		if entry.Stage == stage and not entry.Boss and typeof(weight) == "number" and weight > 0 then
 			table.insert(list, entry)
 		end
 	end
 	return list
+end
+
+-- The stage's catchable Boss entry (Configs.Creatures Boss = true), or nil.
+function Shared.StageBoss(stage: number): any?
+	for _, entry in CreaturesConfig.List do
+		local weight = entry.CatchWeight
+		if entry.Stage == stage and entry.Boss and typeof(weight) == "number" and weight > 0 then
+			return entry
+		end
+	end
+	return nil
+end
+
+-- Chance (0..1) of the stage's Boss biting on a cast landing `depth` into the stage: BossChance in
+-- the back third (nil depth counts as the back), 0 elsewhere or when the stage has no boss.
+function Local.BossChance(stage: number, depth: number?): (any?, number)
+	local boss = Shared.StageBoss(stage)
+	if not boss or not Shared.Exists(boss.Id) then
+		return nil, 0
+	end
+	local BaitsConfig = require(ReplicatedStorage:WaitForChild("Configs"):WaitForChild("Baits"))
+	if BaitsConfig.ThirdAt(depth) ~= BaitsConfig.Thirds[#BaitsConfig.Thirds] then
+		return boss, 0
+	end
+	local chance = CreaturesConfig.BossChance
+	return boss, if typeof(chance) == "number" then math.clamp(chance, 0, 1) else 0
 end
 
 -- How far (0 = front .. 1 = back) a cast of `distance` studs lands into its stage.
@@ -382,8 +409,14 @@ function Shared.BaitOdds(baitId: string?, stage: number, depth: number?, who: an
 			total += weight
 		end
 	end
+	-- the stage's Boss takes its own small slice off the top
+	local boss, bossChance = Local.BossChance(stage, depth)
+	local rest = if boss and bossChance > 0 and total > 0 then 1 - bossChance else 1
 	for id, weight in odds do
-		odds[id] = if total > 0 then weight / total else 0
+		odds[id] = if total > 0 then weight / total * rest else 0
+	end
+	if boss and bossChance > 0 then
+		odds[boss.Id] = if total > 0 then bossChance else 1
 	end
 	return odds
 end
@@ -391,7 +424,11 @@ end
 -- An independent bite per call, using the same bait, depth and recent-catch odds for the cast.
 function Shared.BaitRoller(baitId: string?, stage: number, depth: number?, who: any?): (() -> string?, { [string]: number })
 	local odds = Shared.BaitOdds(baitId, stage, depth, who)
-	local ranks = Shared.StageRanks(stage)
+	local ranks = table.clone(Shared.StageRanks(stage))
+	local boss = Shared.StageBoss(stage)
+	if boss then
+		table.insert(ranks, boss)
+	end
 	return function()
 		local roll, last = math.random(), nil
 		for _, entry in ranks do
@@ -450,6 +487,10 @@ function Shared.Odds(id: string): number
 	local weight = entry and entry.CatchWeight
 	if typeof(weight) ~= "number" or weight <= 0 then
 		return 1
+	end
+	if entry.Boss then
+		local chance = CreaturesConfig.BossChance
+		return if typeof(chance) == "number" and chance > 0 then math.round(1 / chance) else 1
 	end
 	local total = 0
 	for _, other in CreaturesConfig.List do

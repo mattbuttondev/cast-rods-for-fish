@@ -20,6 +20,9 @@ M.themes = {
   ["The Abyss"]         = { drip = true, accents = { kelp = 6, dots = 5 } },
   ["Lunar Lagoon"]      = { drip = true, accents = {} }, -- 2026-12-04: no gems; WallBoulder patches added by hand
   ["Future Falls"]      = { drip = false, panels = 16, stripTop = rgb(255,130,20), stripBottom = rgb(0,150,255), accents = { circuit = 5, falls = 2 } },
+  ["Viking Fjords"]     = { drip = true, accents = { rune = 4 } },
+  ["Pirates Paradise"]  = { drip = true, accents = { treasure = 4, shell = 3 } },
+  ["Samurai Springs"]   = { drip = true, accents = { masonry = 5 } },
 }
 
 local function checker(p)
@@ -252,6 +255,74 @@ function A.falls(side, x, yTop, th)
   mist.Size = NumberSequence.new(1.5, 4); mist.Transparency = NumberSequence.new(0.7, 1)
   mist.Lifetime = NumberRange.new(1.5, 2.5); mist.Rate = 6; mist.Speed = NumberRange.new(1, 2)
   mist.SpreadAngle = Vector2.new(40, 40); mist.Parent = pool
+end
+
+-- flat stroke in the wall plane, centred at (x, y), `len` long, rotated `ang` degrees about the face normal
+local function stroke(side, name, x, y, len, w, out, ang, color, opt)
+  local p = box(side, name, x, y - len / 2, y + len / 2, w, out, 0.2, color, opt)
+  local face = CFrame.new(x, y, side.faceZ)
+  p.CFrame = face * CFrame.Angles(0, 0, math.rad(ang)) * face:Inverse() * p.CFrame
+  return p
+end
+
+-- a short inscription of red-painted runes (Viking Fjords)
+local RUNES = {
+  { {0,0,5,0}, {0.8,1.5,2,-45}, {0.8,0.2,2,-45} },          -- fehu
+  { {0,0,5,0}, {-0.75,1.7,2,-45}, {0.75,1.7,2,45} },        -- tiwaz
+  { {0,0,5,0}, {-0.75,1.2,2,45}, {0.75,1.2,2,-45} },        -- algiz
+  { {0,0,5,40}, {0,0,5,-40} },                              -- gebo
+  { {-0.6,1.4,2.4,-40}, {0,0,2.4,40}, {0.6,-1.4,2.4,-40} }, -- sowilo
+  { {-0.9,0,5,0}, {0.9,0,5,0}, {0,0.6,2.6,-50} },           -- mannaz
+}
+function A.rune(side, x, yTop, th)
+  local rng = side.rng
+  local y = rng:NextNumber(17, math.min(23, yTop - 4))
+  local paint = rgb(178,58,46)
+  local n = rng:NextInteger(3, 4)
+  for i = 1, n do
+    local rx = x + (i - (n + 1) / 2) * 3.4
+    for _, s in RUNES[rng:NextInteger(1, #RUNES)] do
+      stroke(side, "Rune", rx + s[1], y + s[2], s[3], 0.45, 0.06, s[4], paint)
+    end
+  end
+  box(side, "RuneLine", x, y - 3.3, y - 2.95, n * 3.4, 0.06, 0.2, paint)
+end
+
+-- gold coins and a gem set into the wall (Pirates Paradise)
+function A.treasure(side, x, yTop, th)
+  local rng = side.rng
+  local y = rng:NextNumber(13, math.min(24, yTop - 3))
+  local gold = rgb(255,202,52)
+  for i = 1, rng:NextInteger(5, 7) do
+    local d = rng:NextNumber(0.9, 1.4)
+    local cy = y + rng:NextNumber(-1.4, 1.4)
+    local p = box(side, "Coin", x + rng:NextNumber(-2.2, 2.2), cy - d / 2, cy + d / 2, d, 0.15, 0.2, i % 2 == 0 and gold or gold:Lerp(rgb(200,140,30), 0.3))
+    p.Size = Vector3.new(p.Size.Z, d, d); p.Shape = Enum.PartType.Cylinder
+    p.CFrame = CFrame.new(p.Position) * CFrame.Angles(0, math.rad(90), 0)
+  end
+  local gem = ({ rgb(220,40,60), rgb(40,200,110), rgb(60,120,255) })[rng:NextInteger(1, 3)]
+  stroke(side, "Gem", x + rng:NextNumber(-1, 1), y + 0.4, 1.2, 1.2, 0.3, 45, gem)
+end
+
+-- ishigaki-style dry stone patch at the wall foot (Samurai Springs)
+function A.masonry(side, x, yTop, th)
+  local rng = side.rng
+  local w = rng:NextInteger(10, 16)
+  local top = M.FLOOR + rng:NextInteger(6, 11)
+  local y = M.FLOOR
+  local row = 0
+  while y < top - 0.5 do
+    local h = math.min(rng:NextNumber(1.6, 2.4), top - y)
+    local inset = row * 0.6
+    local cx = x - w / 2 + inset
+    local right = x + w / 2 - inset
+    while cx < right - 0.6 do
+      local bw = math.min(rng:NextNumber(2, 3.6), right - cx)
+      box(side, "Stone", cx + bw / 2, y + 0.12, y + h - 0.12, bw - 0.24, 0.35, 0.2, vary(rgb(168,164,156), rng, 0.08), { studs = bw > 1.5 })
+      cx += bw
+    end
+    y += h; row += 1
+  end
 end
 
 function A.dots(side, x, yTop, th)

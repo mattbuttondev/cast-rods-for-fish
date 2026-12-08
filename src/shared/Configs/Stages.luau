@@ -32,6 +32,10 @@
 
 	Future Falls (Stage 12, water x -3367 .. -3087) was added 2026-12-04 with its 8 cyber creatures;
 	PowerStart 2360 follows Lunar Lagoon and PowerLength 340 continues the +25 step.
+
+	Stages 13-15 (Viking Fjords, Pirates Paradise, Samurai Springs; water x -3647 .. -4207, 280 each)
+	were built in the world 2026-12-08 and got their 8 creatures each the same day. PowerStart follows
+	on from Future Falls; PowerLength continues the +25 step (365, 390, 415).
 ]]
 
 local Shared = {}
@@ -59,6 +63,9 @@ Shared.List = {
 	{ Id = "the_abyss", Name = "The Abyss", Start = 2521, Length = 280, PowerStart = 1755, PowerLength = 290, Color = Color3.fromRGB(160, 115, 255) },
 	{ Id = "lunar_lagoon", Name = "Lunar Lagoon", Start = 2801, Length = 280, PowerStart = 2045, PowerLength = 315, Color = Color3.fromRGB(110, 240, 200) },
 	{ Id = "future_falls", Name = "Future Falls", Start = 3081, Length = 280, PowerStart = 2360, PowerLength = 340, Color = Color3.fromRGB(255, 150, 50) },
+	{ Id = "viking_fjords", Name = "Viking Fjords", Start = 3361, Length = 280, PowerStart = 2700, PowerLength = 365, Color = Color3.fromRGB(140, 160, 255) },
+	{ Id = "pirates_paradise", Name = "Pirates Paradise", Start = 3641, Length = 280, PowerStart = 3065, PowerLength = 390, Color = Color3.fromRGB(250, 240, 120) },
+	{ Id = "samurai_springs", Name = "Samurai Springs", Start = 3921, Length = 280, PowerStart = 3455, PowerLength = 415, Color = Color3.fromRGB(255, 120, 220) },
 } :: { Stage }
 
 Shared.ById = {} :: { [string]: Stage }

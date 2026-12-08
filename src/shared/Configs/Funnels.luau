@@ -65,6 +65,23 @@ for _, hours in PLAYTIME_HOURS do
 	table.insert(playtimeSteps, { Value = hours * 60, Name = `{hours}h` })
 end
 
+local sessionPlaytimeMinutes = {}
+for minute = 1, 20 do
+	table.insert(sessionPlaytimeMinutes, minute)
+end
+table.insert(sessionPlaytimeMinutes, 25)
+
+local sessionPlaytimeSteps = {
+	{ Value = 0, Name = "0:00" },
+	{ Value = 30, Name = "0:30" },
+}
+for _, minutes in sessionPlaytimeMinutes do
+	table.insert(sessionPlaytimeSteps, { Value = minutes * 60, Name = `{minutes}m` })
+end
+-- Session thresholds use seconds and are tracked independently of saved funnel progress.
+Shared.SessionPlaytime = { Name = "Session Playtime", Steps = sessionPlaytimeSteps }
+
+
 local stageSteps = {}
 for index, stage in StagesConfig.List do
 	table.insert(stageSteps, { Value = index, Name = `Stage {index}: {stage.Name}` })

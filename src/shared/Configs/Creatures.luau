@@ -16,6 +16,13 @@
 
 	CatchWeight = 0 takes a creature out of the catch pool: it's never rolled and isn't in the
 	admin picker, but keep its entry so copies players already own still work.
+
+	Boss = true marks a stage's boss: a rare extra animal listed last in its stage's Index. It
+	sits outside the bait's rank ladder (Configs.Baits), so the stage's other animals keep their
+	odds; instead any cast that lands in the back third of its stage has a BossChance of it
+	biting. Bosses: Fenrir (13), Powder Kong (14), Orochi (15), added 2026-12-08 one rarity above
+	their stage's top animal, at twice its income. Stages 13-15 have 7 ranked animals + the boss
+	(Storm Eagle, Ghost Albatross and Mandarin Duck were cut the same day).
 ]]
 
 local Shared = {}
@@ -160,7 +167,40 @@ Shared.List = {
 	{ Id = "HoverTurtle", DisplayName = "Hover Turtle", Rarity = "Secret", Stage = 12, Size = 10, CatchWeight = 0, MoneyPerSecond = 3.2e18, TailPeriod = 1.2 }, -- out of the catch pool (was 2.54e-14)
 	{ Id = "RoboOrca", DisplayName = "Robo Orca", Rarity = "Divine", Stage = 12, Size = 28, CatchWeight = 0, MoneyPerSecond = 7.2e18, TailPeriod = 1.3 }, -- out of the catch pool (was 3.29e-16)
 	{ Id = "CircuitLeviathan", DisplayName = "Circuit Leviathan", Rarity = "Celestial", Stage = 12, Size = 45, CatchWeight = 0, MoneyPerSecond = 1e19, TailPeriod = 1.3 }, -- out of the catch pool (was 1.47e-18)
+
+	-- 13. Viking Fjords (2026-12-08; rarities + incomes = Throw Food For Animals area 13, ranks 1-8)
+	{ Id = "HornedPuffin", DisplayName = "Horned Puffin", Rarity = "Mythic", Stage = 13, Size = 12, CatchWeight = 5.41e-12, MoneyPerSecond = 1.5e19, TailPeriod = 0.95 },
+	{ Id = "SkogLynx", DisplayName = "Skog Lynx", Rarity = "Mythic", Stage = 13, Size = 14, CatchWeight = 3.83e-12, MoneyPerSecond = 3e19, TailPeriod = 1 },
+	{ Id = "RuneRaven", DisplayName = "Rune Raven", Rarity = "Secret", Stage = 13, Size = 19, CatchWeight = 2.15e-14, MoneyPerSecond = 4.5e19, TailPeriod = 1 },
+	{ Id = "Ratatoskr", DisplayName = "Ratatoskr", Rarity = "Secret", Stage = 13, Size = 18, CatchWeight = 1.53e-14, MoneyPerSecond = 7.5e19, TailPeriod = 0.95 },
+	{ Id = "ThunderGoat", DisplayName = "Thunder Goat", Rarity = "Divine", Stage = 13, Size = 28, CatchWeight = 3.16e-16, MoneyPerSecond = 1.2e20, TailPeriod = 1.1 },
+	{ Id = "GoldenBoar", DisplayName = "Golden Boar", Rarity = "Divine", Stage = 13, Size = 30, CatchWeight = 2.24e-16, MoneyPerSecond = 1.8e20, TailPeriod = 1.1 },
+	{ Id = "YggdrasilStag", DisplayName = "Yggdrasil Stag", Rarity = "Celestial", Stage = 13, Size = 40, CatchWeight = 1e-18, MoneyPerSecond = 2.7e20, TailPeriod = 1.2 },
+	{ Id = "Fenrir", DisplayName = "Fenrir", Rarity = "Eternal", Stage = 13, Size = 60, CatchWeight = 3.16e-21, MoneyPerSecond = 7.6e20, TailPeriod = 1.3, Boss = true },
+
+	-- 14. Pirates Paradise (2026-12-08; Throw Food For Animals area 14)
+	{ Id = "BilgeRat", DisplayName = "Bilge Rat", Rarity = "Mythic", Stage = 14, Size = 14, CatchWeight = 3e-12, MoneyPerSecond = 2.5e23, TailPeriod = 0.95 },
+	{ Id = "PlunderPelican", DisplayName = "Plunder Pelican", Rarity = "Secret", Stage = 14, Size = 19, CatchWeight = 1.29e-14, MoneyPerSecond = 5e23, TailPeriod = 1 },
+	{ Id = "CutlassLobster", DisplayName = "Cutlass Lobster", Rarity = "Secret", Stage = 14, Size = 22, CatchWeight = 9.14e-15, MoneyPerSecond = 1e24, TailPeriod = 1, PlotMove = "Crawl" },
+	{ Id = "BuccaneerLionfish", DisplayName = "Buccaneer Lionfish", Rarity = "Divine", Stage = 14, Size = 26, CatchWeight = 2.15e-16, MoneyPerSecond = 2e24, TailPeriod = 0.95 },
+	{ Id = "SeaDog", DisplayName = "Sea Dog", Rarity = "Divine", Stage = 14, Size = 30, CatchWeight = 1.53e-16, MoneyPerSecond = 4e24, TailPeriod = 1.1 },
+	{ Id = "DoubloonSunfish", DisplayName = "Doubloon Sunfish", Rarity = "Celestial", Stage = 14, Size = 40, CatchWeight = 6.81e-19, MoneyPerSecond = 8e24, TailPeriod = 1.3 },
+	{ Id = "Megalodon", DisplayName = "Megalodon", Rarity = "Eternal", Stage = 14, Size = 56, CatchWeight = 2.15e-21, MoneyPerSecond = 3.2e25, TailPeriod = 1.4 },
+	{ Id = "PowderKong", DisplayName = "Powder Kong", Rarity = "Cosmic", Stage = 14, Size = 64, CatchWeight = 6.81e-24, MoneyPerSecond = 6.4e25, TailPeriod = 1.3, Boss = true },
+
+	-- 15. Samurai Springs (2026-12-08; Throw Food For Animals area 15)
+	{ Id = "Tanuki", DisplayName = "Tanuki", Rarity = "Secret", Stage = 15, Size = 20, CatchWeight = 7.74e-15, MoneyPerSecond = 2.5e28, TailPeriod = 1 },
+	{ Id = "SnowMonkey", DisplayName = "Snow Monkey", Rarity = "Divine", Stage = 15, Size = 26, CatchWeight = 1.47e-16, MoneyPerSecond = 1e29, TailPeriod = 1.05 },
+	{ Id = "Kitsune", DisplayName = "Kitsune", Rarity = "Divine", Stage = 15, Size = 32, CatchWeight = 1.04e-16, MoneyPerSecond = 2e29, TailPeriod = 1.1 },
+	{ Id = "SacredCrane", DisplayName = "Sacred Crane", Rarity = "Celestial", Stage = 15, Size = 42, CatchWeight = 4.64e-19, MoneyPerSecond = 4e29, TailPeriod = 1.2 },
+	{ Id = "Baku", DisplayName = "Baku", Rarity = "Celestial", Stage = 15, Size = 44, CatchWeight = 3.29e-19, MoneyPerSecond = 8e29, TailPeriod = 1.2 },
+	{ Id = "Komainu", DisplayName = "Komainu", Rarity = "Eternal", Stage = 15, Size = 50, CatchWeight = 1.47e-21, MoneyPerSecond = 1.6e30, TailPeriod = 1.3 },
+	{ Id = "Byakko", DisplayName = "Byakko", Rarity = "Eternal", Stage = 15, Size = 54, CatchWeight = 1.04e-21, MoneyPerSecond = 3.2e30, TailPeriod = 1.3 },
+	{ Id = "Orochi", DisplayName = "Orochi", Rarity = "Cosmic", Stage = 15, Size = 66, CatchWeight = 4.64e-24, MoneyPerSecond = 6.4e30, TailPeriod = 1.4, Boss = true },
 }
+
+-- Chance of a stage's Boss biting on a cast that lands in the back third of that stage.
+Shared.BossChance = 1 / 400
 
 -- Sell booth: an animal sells for this many seconds of its MoneyPerSecond.
 Shared.SellMultiplier = 20

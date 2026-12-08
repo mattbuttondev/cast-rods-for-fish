@@ -223,6 +223,7 @@ function Local.PaintCard(card: Frame, row: Row, placed: boolean)
 	local image = Local.Find(card, "Image")
 	if image and image:IsA("ImageLabel") then
 		image.Image = Local.Card(rarity)
+		image.ImageColor3 = Rarities.Tint(rarity)
 		CreatureThumbnails.ReplaceViewport(image)
 	end
 
